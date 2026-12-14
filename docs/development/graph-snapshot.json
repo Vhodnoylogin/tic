@@ -1,0 +1,835 @@
+{
+  "edges": [
+    {
+      "relation": "affects",
+      "source_id": "tic-issue-focus-and-restore",
+      "target_id": "tic-desktop"
+    },
+    {
+      "relation": "affects",
+      "source_id": "tic-issue-focus-and-restore",
+      "target_id": "tic-ui"
+    },
+    {
+      "relation": "affects",
+      "source_id": "tic-issue-forge-result",
+      "target_id": "tic-finish"
+    },
+    {
+      "relation": "affects",
+      "source_id": "tic-issue-impact-teardown",
+      "target_id": "tic-strike"
+    },
+    {
+      "relation": "affects",
+      "source_id": "tic-issue-mesh-shading",
+      "target_id": "tic-assets"
+    },
+    {
+      "relation": "affects",
+      "source_id": "tic-issue-mesh-shading",
+      "target_id": "tic-strike"
+    },
+    {
+      "relation": "affects",
+      "source_id": "tic-issue-session-roundtrip",
+      "target_id": "tic-save"
+    },
+    {
+      "relation": "affects",
+      "source_id": "tic-issue-source-provenance",
+      "target_id": "tic-runtime"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-assets",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-deform",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-desktop",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-evaluate",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-finish",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-heat",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-hud",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-impact",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-input",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-load",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-mesh-update",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-mesh-volume",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-quality",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-raycast",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-read-state",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-readout",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-runtime",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-save",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-strike",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-tick",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-ui",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-update",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-validate-state",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-vr",
+      "target_id": "tic"
+    },
+    {
+      "relation": "belongs-to",
+      "source_id": "tic-write-state",
+      "target_id": "tic"
+    },
+    {
+      "relation": "calls",
+      "source_id": "tic-deform",
+      "target_id": "tic-mesh-volume"
+    },
+    {
+      "relation": "calls",
+      "source_id": "tic-read-state",
+      "target_id": "tic-validate-state"
+    },
+    {
+      "relation": "checked-by",
+      "source_id": "tic-contract-affine-volume",
+      "target_id": "tic-obl-abstract-volume-scale"
+    },
+    {
+      "relation": "defines",
+      "source_id": "tic-req-desktop-compatibility",
+      "target_id": "tic-contract-desktop-runtime"
+    },
+    {
+      "relation": "defines",
+      "source_id": "tic-req-heat-and-transfer",
+      "target_id": "tic-contract-heat-position"
+    },
+    {
+      "relation": "defines",
+      "source_id": "tic-req-live-ui",
+      "target_id": "tic-contract-live-ui"
+    },
+    {
+      "relation": "defines",
+      "source_id": "tic-req-local-deformation",
+      "target_id": "tic-contract-affine-volume"
+    },
+    {
+      "relation": "defines",
+      "source_id": "tic-req-local-deformation",
+      "target_id": "tic-contract-local-strike"
+    },
+    {
+      "relation": "defines",
+      "source_id": "tic-req-quality",
+      "target_id": "tic-contract-late-choice"
+    },
+    {
+      "relation": "defines",
+      "source_id": "tic-req-se-controls",
+      "target_id": "tic-contract-desktop-controls"
+    },
+    {
+      "relation": "defines",
+      "source_id": "tic-req-vr-hands",
+      "target_id": "tic-contract-vr-hands"
+    },
+    {
+      "relation": "delegates-to",
+      "source_id": "tic-impact",
+      "target_id": "tic-deform"
+    },
+    {
+      "relation": "delegates-to",
+      "source_id": "tic-impact",
+      "target_id": "tic-mesh-update"
+    },
+    {
+      "relation": "delegates-to",
+      "source_id": "tic-impact",
+      "target_id": "tic-raycast"
+    },
+    {
+      "relation": "delegates-to",
+      "source_id": "tic-input",
+      "target_id": "tic-evaluate"
+    },
+    {
+      "relation": "delegates-to",
+      "source_id": "tic-load",
+      "target_id": "tic-read-state"
+    },
+    {
+      "relation": "delegates-to",
+      "source_id": "tic-load",
+      "target_id": "tic-write-state"
+    },
+    {
+      "relation": "delegates-to",
+      "source_id": "tic-readout",
+      "target_id": "tic-evaluate"
+    },
+    {
+      "relation": "delegates-to",
+      "source_id": "tic-tick",
+      "target_id": "tic-update"
+    },
+    {
+      "relation": "exercised-via",
+      "source_id": "tic-contract-affine-volume",
+      "target_id": "tic-impact"
+    },
+    {
+      "relation": "exercised-via",
+      "source_id": "tic-contract-desktop-controls",
+      "target_id": "tic-input"
+    },
+    {
+      "relation": "exercised-via",
+      "source_id": "tic-contract-desktop-runtime",
+      "target_id": "tic-load"
+    },
+    {
+      "relation": "exercised-via",
+      "source_id": "tic-contract-heat-position",
+      "target_id": "tic-tick"
+    },
+    {
+      "relation": "exercised-via",
+      "source_id": "tic-contract-late-choice",
+      "target_id": "tic-readout"
+    },
+    {
+      "relation": "exercised-via",
+      "source_id": "tic-contract-live-ui",
+      "target_id": "tic-readout"
+    },
+    {
+      "relation": "exercised-via",
+      "source_id": "tic-contract-local-strike",
+      "target_id": "tic-impact"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "tic-archived-model-replay",
+      "target_id": "tic-assets"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "tic-archived-model-replay",
+      "target_id": "tic-heat"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "tic-archived-model-replay",
+      "target_id": "tic-quality"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "tic-archived-model-replay",
+      "target_id": "tic-strike"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "tic-reported-checkpoint-20261214",
+      "target_id": "tic-runtime"
+    },
+    {
+      "relation": "observed-on",
+      "source_id": "tic-reviewed-source-identity",
+      "target_id": "tic-runtime"
+    },
+    {
+      "relation": "reports",
+      "source_id": "tic-reviewed-source-identity",
+      "target_id": "tic-issue-source-provenance"
+    },
+    {
+      "relation": "requires",
+      "source_id": "tic-desktop",
+      "target_id": "tic-runtime"
+    },
+    {
+      "relation": "requires",
+      "source_id": "tic-finish",
+      "target_id": "tic-quality"
+    },
+    {
+      "relation": "requires",
+      "source_id": "tic-hud",
+      "target_id": "tic-quality"
+    },
+    {
+      "relation": "requires",
+      "source_id": "tic-save",
+      "target_id": "tic-runtime"
+    },
+    {
+      "relation": "requires",
+      "source_id": "tic-strike",
+      "target_id": "tic-assets"
+    },
+    {
+      "relation": "specifies",
+      "source_id": "tic-req-desktop-compatibility",
+      "target_id": "tic-runtime"
+    },
+    {
+      "relation": "specifies",
+      "source_id": "tic-req-heat-and-transfer",
+      "target_id": "tic-heat"
+    },
+    {
+      "relation": "specifies",
+      "source_id": "tic-req-live-ui",
+      "target_id": "tic-hud"
+    },
+    {
+      "relation": "specifies",
+      "source_id": "tic-req-live-ui",
+      "target_id": "tic-ui"
+    },
+    {
+      "relation": "specifies",
+      "source_id": "tic-req-local-deformation",
+      "target_id": "tic-strike"
+    },
+    {
+      "relation": "specifies",
+      "source_id": "tic-req-quality",
+      "target_id": "tic-finish"
+    },
+    {
+      "relation": "specifies",
+      "source_id": "tic-req-quality",
+      "target_id": "tic-quality"
+    },
+    {
+      "relation": "specifies",
+      "source_id": "tic-req-se-controls",
+      "target_id": "tic-desktop"
+    },
+    {
+      "relation": "specifies",
+      "source_id": "tic-req-vr-hands",
+      "target_id": "tic-vr"
+    },
+    {
+      "relation": "supports",
+      "source_id": "tic-evidence-abstract-volume-20261202",
+      "target_id": "tic-obl-abstract-volume-scale"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "tic-archived-model-replay",
+      "kind": "observation",
+      "payload": {
+        "artifact": "5eba7df3f544dd11b86986f16c72bc276bc1d11e67ccde85d0e03bb6aa96ca80",
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "knowledge/tic/offline-test-evidence.md",
+        "title": "Archived offline sample on matching source bytes recorded 150 accepted strikes, volume 648 and in-memory state restore. No plugin or live session qualification."
+      }
+    },
+    {
+      "id": "tic-assets",
+      "kind": "feature",
+      "payload": {
+        "state": "implemented",
+        "title": "Build workstation geometry from the exported simulation mesh"
+      }
+    },
+    {
+      "id": "tic-contract-affine-volume",
+      "kind": "contract",
+      "payload": {
+        "path": "knowledge/tic/volume-affine.json",
+        "title": "Conditional affine volume correction in an exact-real model"
+      }
+    },
+    {
+      "id": "tic-contract-desktop-controls",
+      "kind": "contract",
+      "payload": {
+        "path": "knowledge/tic/desktop-controls.json",
+        "title": "Use existing Skyrim controls for work and inspection on desktop"
+      }
+    },
+    {
+      "id": "tic-contract-desktop-runtime",
+      "kind": "contract",
+      "payload": {
+        "path": "knowledge/tic/desktop-runtime.json",
+        "title": "Support the agreed desktop SE and AE versions"
+      }
+    },
+    {
+      "id": "tic-contract-heat-position",
+      "kind": "contract",
+      "payload": {
+        "path": "knowledge/tic/heat-position.json",
+        "title": "In-world heating, cooling and transfer to the anvil"
+      }
+    },
+    {
+      "id": "tic-contract-late-choice",
+      "kind": "contract",
+      "payload": {
+        "path": "knowledge/tic/late-choice.json",
+        "title": "Evaluate workmanship and fit without locking the intended item at entry"
+      }
+    },
+    {
+      "id": "tic-contract-live-ui",
+      "kind": "contract",
+      "payload": {
+        "path": "knowledge/tic/live-ui.json",
+        "title": "Inspect and interact with crafting information while the world runs"
+      }
+    },
+    {
+      "id": "tic-contract-local-strike",
+      "kind": "contract",
+      "payload": {
+        "path": "knowledge/tic/local-strike.json",
+        "title": "Strike the actual workpiece surface and deform it locally"
+      }
+    },
+    {
+      "id": "tic-contract-vr-hands",
+      "kind": "contract",
+      "payload": {
+        "path": "knowledge/tic/vr-hands.json",
+        "title": "Use independent tracked hands to manipulate the billet and hammer in VR"
+      }
+    },
+    {
+      "id": "tic-deform",
+      "kind": "symbol",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/ForgeModel.cpp:ForgeModel::Strike",
+        "title": "ForgeModel::Strike"
+      }
+    },
+    {
+      "id": "tic-desktop",
+      "kind": "feature",
+      "payload": {
+        "state": "implemented",
+        "title": "Read desktop actions and move the workpiece in a station"
+      }
+    },
+    {
+      "id": "tic-evaluate",
+      "kind": "symbol",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/ForgeModel.cpp:ForgeModel::Evaluate",
+        "title": "ForgeModel::Evaluate"
+      }
+    },
+    {
+      "id": "tic-evidence-abstract-volume-20261202",
+      "kind": "evidence",
+      "payload": {
+        "method": "model-check",
+        "path": "knowledge/tic/volume-model-evidence.md",
+        "title": "Exact-real solver replay with admission witness and negative control"
+      }
+    },
+    {
+      "id": "tic-finish",
+      "kind": "feature",
+      "payload": {
+        "state": "planned",
+        "title": "Compare target form fit, choose the item late and deliver it"
+      }
+    },
+    {
+      "id": "tic-heat",
+      "kind": "feature",
+      "payload": {
+        "state": "implemented",
+        "title": "Compute section heating, cooling and transfer during station updates"
+      }
+    },
+    {
+      "id": "tic-hud",
+      "kind": "feature",
+      "payload": {
+        "state": "implemented",
+        "title": "Display workpiece information during play"
+      }
+    },
+    {
+      "id": "tic-impact",
+      "kind": "interface",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/Plugin.cpp:Session::Impact",
+        "title": "Session::Impact"
+      }
+    },
+    {
+      "id": "tic-input",
+      "kind": "interface",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/Plugin.cpp:Session::ProcessEvent",
+        "title": "Session::ProcessEvent"
+      }
+    },
+    {
+      "id": "tic-issue-focus-and-restore",
+      "kind": "issue",
+      "payload": {
+        "state": "open",
+        "title": "TIC needs a camera, control ownership and UI focus contract"
+      }
+    },
+    {
+      "id": "tic-issue-forge-result",
+      "kind": "issue",
+      "payload": {
+        "state": "open",
+        "title": "TIC alpha does not finish, classify or deliver a usable item"
+      }
+    },
+    {
+      "id": "tic-issue-impact-teardown",
+      "kind": "issue",
+      "payload": {
+        "state": "open",
+        "title": "TIC impact failure can clear the hammer before its next dereference"
+      }
+    },
+    {
+      "id": "tic-issue-mesh-shading",
+      "kind": "issue",
+      "payload": {
+        "state": "open",
+        "title": "TIC deformed positions retain the initial static shading stream"
+      }
+    },
+    {
+      "id": "tic-issue-session-roundtrip",
+      "kind": "issue",
+      "payload": {
+        "state": "open",
+        "title": "TIC active-session co-save and safe restoration remain unverified"
+      }
+    },
+    {
+      "id": "tic-issue-source-provenance",
+      "kind": "issue",
+      "payload": {
+        "state": "open",
+        "title": "TIC source checkout and historical DLL build lack a verified Git identity"
+      }
+    },
+    {
+      "id": "tic-load",
+      "kind": "interface",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/Plugin.cpp:SKSEPlugin_Load",
+        "title": "SKSEPlugin_Load"
+      }
+    },
+    {
+      "id": "tic-mesh-update",
+      "kind": "symbol",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/RuntimeMesh.cpp:RuntimeMesh::Update",
+        "title": "RuntimeMesh::Update"
+      }
+    },
+    {
+      "id": "tic-mesh-volume",
+      "kind": "symbol",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/ForgeModel.cpp:MeshVolume",
+        "title": "MeshVolume"
+      }
+    },
+    {
+      "id": "tic-obl-abstract-volume-scale",
+      "kind": "obligation",
+      "payload": {
+        "candidate": "knowledge/tic/volume-affine-candidate.smt2",
+        "entry": "tic-obl-abstract-volume-scale"
+      }
+    },
+    {
+      "id": "tic-quality",
+      "kind": "feature",
+      "payload": {
+        "state": "implemented",
+        "title": "Evaluate the workpiece from integrity and surface quality"
+      }
+    },
+    {
+      "id": "tic-raycast",
+      "kind": "symbol",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/RuntimeMesh.cpp:RuntimeMesh::Raycast",
+        "title": "RuntimeMesh::Raycast"
+      }
+    },
+    {
+      "id": "tic-read-state",
+      "kind": "symbol",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/Plugin.cpp:Session::Load",
+        "title": "Session::Load"
+      }
+    },
+    {
+      "id": "tic-readout",
+      "kind": "interface",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/Plugin.cpp:Session::RefreshHUD",
+        "title": "Session::RefreshHUD"
+      }
+    },
+    {
+      "id": "tic-reported-checkpoint-20261214",
+      "kind": "observation",
+      "payload": {
+        "title": "All 12 audited source files match the clean SE alpha. The archived 150-strike sample covers the offline model only. Build attribution, forge interaction and save recovery remain open.",
+        "artifact": "4b5b42fb94dbadc259e0f538065d67da5cfaac7d215c0b482fc9dc32fb5e49cd",
+        "locator": "owner-relayed-chat-summary/2026-12-14/sha256-of-summary",
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4"
+      }
+    },
+    {
+      "id": "tic-req-desktop-compatibility",
+      "kind": "requirement",
+      "payload": {
+        "entry": "tic-req-desktop-compatibility"
+      }
+    },
+    {
+      "id": "tic-req-heat-and-transfer",
+      "kind": "requirement",
+      "payload": {
+        "entry": "tic-req-heat-and-transfer"
+      }
+    },
+    {
+      "id": "tic-req-live-ui",
+      "kind": "requirement",
+      "payload": {
+        "entry": "tic-req-live-ui"
+      }
+    },
+    {
+      "id": "tic-req-local-deformation",
+      "kind": "requirement",
+      "payload": {
+        "entry": "tic-req-local-deformation"
+      }
+    },
+    {
+      "id": "tic-req-quality",
+      "kind": "requirement",
+      "payload": {
+        "entry": "tic-req-quality"
+      }
+    },
+    {
+      "id": "tic-req-se-controls",
+      "kind": "requirement",
+      "payload": {
+        "entry": "tic-req-se-controls"
+      }
+    },
+    {
+      "id": "tic-req-vr-hands",
+      "kind": "requirement",
+      "payload": {
+        "entry": "tic-req-vr-hands"
+      }
+    },
+    {
+      "id": "tic-reviewed-source-identity",
+      "kind": "observation",
+      "payload": {
+        "artifact": "90f2e435d4146d41ca2df778185472e90fa10f37549475de104e82f585b78b7b",
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "knowledge/tic/snapshot-pins.json",
+        "title": "All 12 archived source SHA-256 values match Git blobs. The historical DLL and runtime logs still have no unique Git build attribution."
+      }
+    },
+    {
+      "id": "tic-runtime",
+      "kind": "feature",
+      "payload": {
+        "state": "implemented",
+        "title": "Load the alpha plugin only on desktop runtime 1.7.104"
+      }
+    },
+    {
+      "id": "tic-save",
+      "kind": "feature",
+      "payload": {
+        "state": "implemented",
+        "title": "Serialize one ForgeState and validate the incoming workpiece"
+      }
+    },
+    {
+      "id": "tic-strike",
+      "kind": "feature",
+      "payload": {
+        "state": "implemented",
+        "title": "Aim at the current billet, deform near contact and refresh the mesh"
+      }
+    },
+    {
+      "id": "tic-tick",
+      "kind": "interface",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/Plugin.cpp:Session::Tick",
+        "title": "Session::Tick"
+      }
+    },
+    {
+      "id": "tic-ui",
+      "kind": "feature",
+      "payload": {
+        "state": "idea",
+        "title": "Investigate interactive information and focus while time advances"
+      }
+    },
+    {
+      "id": "tic-update",
+      "kind": "symbol",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/ForgeModel.cpp:ForgeModel::Update",
+        "title": "ForgeModel::Update"
+      }
+    },
+    {
+      "id": "tic-validate-state",
+      "kind": "symbol",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/ForgeModel.cpp:ForgeModel::SetState",
+        "title": "ForgeModel::SetState"
+      }
+    },
+    {
+      "id": "tic-vr",
+      "kind": "feature",
+      "payload": {
+        "state": "planned",
+        "title": "Manipulate billet and hammer with independently tracked hands"
+      }
+    },
+    {
+      "id": "tic-write-state",
+      "kind": "symbol",
+      "payload": {
+        "commit": "5b03ce9d3c563e71168e191f197f6e0e41e06bd4",
+        "locator": "src/Plugin.cpp:Session::Save",
+        "title": "Session::Save"
+      }
+    }
+  ],
+  "product": "tic",
+  "version": 1
+}
