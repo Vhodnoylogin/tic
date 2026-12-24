@@ -5,8 +5,8 @@ to build them and is not shipped with the mod.
 Build after exporting the canonical simulation mesh:
 
 ```powershell
-target\ForgeModelTests.exe --export target\billet-mesh.json
-python tools\build_assets.py --pynifly 'D:\Skyrim VR Modding\Tools\morphbench-0.7.1\vendor\io_scene_nifly' --mesh target\billet-mesh.json --out target\assets\Data
+target\alpha\Release\tic-model-tests.exe --export target\billet-mesh.json
+python -B development/tools/build_assets.py --pynifly '..\..\Tools\morphbench-0.7.1\vendor\io_scene_nifly' --mesh target\billet-mesh.json --out target\assets\Data
 ```
 
 `--pynifly` accepts any complete compatible PyNifly installation. The manifest records
@@ -34,4 +34,4 @@ precise forging contacts are calculated by the native mod. The ember material is
 self-lit and does not create a world light or flame particles. The tongs do not
 automatically change jaw spacing when the billet changes width. Diffuse and normal DDS
 files are uncompressed BGRA8. The source of all geometry and textures is this repository's
-`tools/build_assets.py`; no Bethesda or third-party model or texture is redistributed.
+`development/tools/build_assets.py`; no Bethesda or third-party model or texture is redistributed.

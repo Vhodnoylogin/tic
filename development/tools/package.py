@@ -6,7 +6,7 @@ import json
 import shutil
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
@@ -22,7 +22,7 @@ def main():
     plugins = package / 'SKSE/Plugins'
     plugins.mkdir(parents=True, exist_ok=True)
     shutil.copy2(args.dll, plugins / 'TIC.dll')
-    shutil.copy2(ROOT / 'config/TIC.ini', plugins / 'TIC.ini')
+    shutil.copy2(ROOT / 'development/src/main/config/TIC.ini', plugins / 'TIC.ini')
     for name in ('README.md', 'LICENSE', 'THIRD-PARTY.md'):
         if (ROOT / name).is_file():
             shutil.copy2(ROOT / name, package / name)
