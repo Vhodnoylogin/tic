@@ -1,7 +1,12 @@
-"""Stage a dedicated TIC-only MO2 profile. Existing profiles are never edited."""
+"""Prepare a dedicated profile in an existing test instance with MO2 closed.
+
+The caller owns the setup slot. This script does not run MO2 or the game.
+"""
 from pathlib import Path
 import argparse
 import configparser
+import hashlib
+import json
 import shutil
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -9,26 +14,96 @@ MOD = 'TIC - Trully Immersive Craft Alpha'
 PROFILE = 'TIC Alpha'
 
 
+def check_local_profile(profile):
+    settings = (profile / 'settings.ini').read_text(encoding='utf-8-sig')
+    if not {'LocalSaves=true', 'LocalSettings=true'} <= set(settings.splitlines()):
+        raise SystemExit('Use a test profile with local saves and settings.')
+
+
+def create_autotest_profile(base, profile, marker, mod_name):
+    # Only the top-level profile files are needed. Leave the original profile
+    # and its saves untouched and keep all its input providers.
+    lines = (base / 'modlist.txt').read_text(encoding='utf-8-sig').splitlines()
+    if any(line.startswith(('+TIC ', '+test_TIC_')) for line in lines):
+        raise SystemExit('Template already contains an enabled TIC build.')
+    profile.mkdir()
+    for source in base.iterdir():
+        if source.is_file() and source.name != 'modlist.txt' and source.suffix.lower() not in ('.ess', '.skse'):
+            shutil.copy2(source, profile / source.name)
+    (profile / 'saves').mkdir()
+    at = int(bool(lines and lines[0].startswith('#')))
+    lines.insert(at, '+' + mod_name)
+    (profile / 'modlist.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8-sig')
+    marker.write_text('Dedicated TIC workshop test profile.\n', encoding='utf-8')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--mo2', type=Path, required=True)
-    parser.add_argument('--base-profile', default='SE-Testing')
+    parser.add_argument('--base-profile')
+    parser.add_argument('--autotest', choices=('se', 'vr'), help='Preserve the Skyrim Autotest base mod list')
+    parser.add_argument('--trace', action='store_true', help='Enable pose and progress logs in the test copy')
     args = parser.parse_args()
-    mod = args.mo2 / 'mods' / MOD
-    profile = args.mo2 / 'profiles' / PROFILE
+    if not (args.mo2 / 'profiles').is_dir() or not (args.mo2 / 'mods').is_dir():
+        raise SystemExit('Select an existing MO2 test instance.')
+    edition = args.autotest.upper() if args.autotest else ''
+    template = args.base_profile or ('Skyrim Autotest ' + edition if edition else 'SE-Testing')
+    if Path(template).name != template or template in ('.', '..'):
+        raise SystemExit('Choose a template by profile name.')
+    base = args.mo2 / 'profiles' / template
+    mod_name = 'test_TIC_Workshop_' + edition if edition else MOD
+    profile_name = 'TIC Workshop ' + edition if edition else PROFILE
+    mod = args.mo2 / 'mods' / mod_name
+    profile = args.mo2 / 'profiles' / profile_name
+    if any(p.is_symlink() or p.resolve() != p.parent.resolve() / p.name for p in (profile, mod)):
+        raise SystemExit('A test output is linked outside the selected instance.')
     marker = profile / 'tic-owned-profile.txt'
-    if profile.exists() and not marker.exists():
+    if profile.exists() and not marker.is_file():
         raise SystemExit('Refusing to overwrite an existing unowned profile.')
-    if mod.exists() and not (mod / 'TIC-manifest.json').exists():
+    if mod.exists() and not (mod / 'TIC-manifest.json').is_file():
         raise SystemExit('Refusing to overwrite an existing unowned mod.')
     package = ROOT / 'target/package'
     if not (package / 'TIC-manifest.json').is_file():
         raise SystemExit('Run package.py first.')
-    shutil.copytree(package, mod, dirs_exist_ok=True)
-    (mod / 'meta.ini').write_text('[General]\nversion=0.1.0-alpha\ncategory=0\n', encoding='utf-8')
+    manifest = json.loads((package / 'TIC-manifest.json').read_text(encoding='utf-8'))
+    names = list(manifest['files'])
+    for name in [*names, 'meta.ini', 'TIC-manifest.json']:
+        target = mod / name
+        if (target.resolve() != mod.resolve() / name or target.is_symlink()
+                or (target.exists() and (not target.is_file() or target.stat().st_nlink != 1))):
+            raise SystemExit(f'Linked or unexpected test output: {name}')
+    for name in names:
+        path = (package / name).resolve()
+        if not path.is_relative_to(package.resolve()) or not (mod / name).resolve().is_relative_to(mod.resolve()):
+            raise SystemExit(f'Invalid package path: {name}')
+        if hashlib.sha256(path.read_bytes()).hexdigest() != manifest['files'][name]:
+            raise SystemExit(f'Package mismatch: {name}')
+    if edition:
+        if (args.mo2 / 'overwrite/SKSE/Plugins/TIC.dll').exists():
+            raise SystemExit('A TIC.dll in overwrite would conflict with the test build.')
+        candidate = profile if profile.exists() else base
+        check_local_profile(candidate)
+        lines = (candidate / 'modlist.txt').read_text(encoding='utf-8-sig').splitlines()
+        enabled = [line[1:] for line in lines if line.startswith('+')]
+        if any((args.mo2 / 'mods' / m / 'SKSE/Plugins/TIC.dll').is_file()
+               for m in enabled if m != mod_name):
+            raise SystemExit('Another enabled mod provides TIC.dll.')
+        if profile.exists() and enabled.count(mod_name) != 1:
+            raise SystemExit('Existing TIC profile does not enable the test mod exactly once.')
+        if not profile.exists():
+            create_autotest_profile(base, profile, marker, mod_name)
+        names = [n for n in names if n.startswith(('SKSE/', 'meshes/', 'textures/'))]
+    for name in names:
+        (mod / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(package / name, mod / name)
+    (mod / 'meta.ini').write_text('[General]\nversion=0.2.0-alpha\ncategory=0\n', encoding='utf-8')
+    if args.trace:
+        with (mod / 'SKSE/Plugins/TIC.ini').open('a', encoding='ascii') as ini:
+            ini.write('\n[Debug]\nTrace=1\n')
+    staged = {name:hashlib.sha256((mod / name).read_bytes()).hexdigest() for name in names}
+    (mod / 'TIC-manifest.json').write_text(json.dumps({**manifest, 'files':staged}, indent=2), encoding='utf-8')
     if not profile.exists():
         profile.mkdir()
-        base = args.mo2 / 'profiles' / args.base_profile
         for name in ('Skyrim.ini', 'SkyrimPrefs.ini', 'SkyrimCustom.ini', 'archives.txt', 'settings.ini'):
             source = base / name
             if source.is_file():

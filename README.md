@@ -1,39 +1,55 @@
 # TIC — Trully Immersive Craft
 
-Desktop forging alpha for Skyrim SE runtime 1.7.104.0. The SKSE plugin checks
-this version on load. Start with F8 (StartKey in Data/SKSE/Plugins/TIC.ini).
-The full in-game forging and save/load cycle remains unverified.
+[Русский](README.ru.md) · [Player guide](development/src/main/README.md) · [Testing](development/docs/testing/README.md)
 
-## Build from the repository root
+Shape a hot billet with tongs and a hammer, or brew a potion by hand in Skyrim.
+TIC **0.2.0 alpha** is in development for Skyrim SE 1.7.104.0 and Skyrim VR 1.4.15.0.
+Both editions use one SKSE plugin. The workshop has two forging targets and one
+herbal recipe with a choice between straining and distilling.
 
-Use CMake 3.25+, C++23 and an x64 Visual Studio generator. For model tests only:
+The original TIC source and assets are **free and open source** under the
+[MIT License](LICENSE). Keep the copyright notice and license with copies.
+[Third-party notices](development/docs/third-party/README.md) cover the dependencies.
 
-```powershell
-cmake -S . -B target/alpha -A x64 -DTIC_BUILD_PLUGIN=OFF
-cmake --build target/alpha --config Release
-ctest --test-dir target/alpha -C Release --output-on-failure
+## Source and release layout
+
+```text
+architecture/graph/      Historical requirements, decisions and evidence
+development/docs/        Engineering, asset generation and testing guides
+development/src/main/    SKSE plugin, shared models, settings and player guides
+development/src/test/    Model tests, package checks and Skyrim Autotest scenarios
+development/tools/       Asset generation, packaging and test profile setup
+target/                  Ignored build products and local archives
 ```
 
-For the plugin configure the same build with -DTIC_BUILD_PLUGIN=ON and
--DTIC_COMMONLIB_DIR:PATH=../../Tools/CommonLibSSE-NG. Supply the SDK dependencies
-(spdlog, DirectXTK, rapidcsv and OpenVR headers) via the SDK checkout and your
-CMake toolchain. Use a fresh build tree when changing toolchains.
-TIC_COMMONLIB_LIBRARY optionally selects a matching prebuilt CommonLib library.
-Repeat the Release build and tests.
+Development is on `develop`. See [architecture and history](architecture/README.md)
+for the scope of the earlier desktop prototype. The archive contains runtime files,
+player guides, licenses and a file manifest. Build tools and tests stay in the repository.
 
-Follow [asset generation](development/docs/ASSETS.md), then run
-`python development/tools/package.py` with clean target/package output.
-It combines target/alpha/Release/TIC.dll, the INI and generated assets into
-target/package and a ZIP under dist. For isolated testing run
-`python development/tools/stage_test_profile.py --mo2 <test-instance>`.
-This stages the TIC Alpha profile using SE-Testing as the default template.
-Provide SKSE64 and Address Library in the test instance.
+## Installation
 
-## Source history
+Install a built ZIP in a dedicated Mod Organizer 2 profile. Enable the matching
+SKSE and Address Library, install the Visual C++ x64 runtime and disable older
+TIC versions. Keep the supplied meshes and textures loose. No ESP is needed.
 
-[Architecture snapshot](architecture/graph/graph-snapshot.json) preserved from
-6ea3898ed08f3175a8e5c3e7013f0920740a9e0d. Its paths and evidence refer to
-5b03ce9d3c563e71168e191f197f6e0e41e06bd4. Historical src files now live directly
-in development/src/main alongside include/ and config/. Tests moved to
-development/src/test and scripts to development/tools. The historical installed
-DLL has no confirmed build provenance.
+Use **F8** for the forge and **F7** for the apothecary. In VR, sheathe your weapons
+and hold both grips for 1.2 seconds. Raise the left hand for forging or the right
+for brewing, then release both. See the [controls and recipes](development/src/main/README.md).
+
+## Build and verify
+
+Run the following from the repository root for the simulation tests on Windows.
+
+```powershell
+cmake -S . -B target/model -A x64 -DTIC_BUILD_PLUGIN=OFF
+cmake --build target/model --config Release
+ctest --test-dir target/model -C Release --output-on-failure
+```
+
+For the DLL, follow the [engineering guide](development/docs/engineering.md)
+and [asset build](development/docs/ASSETS.md). After both builds, run
+`python -B development/tools/package.py`. The default output is
+`target/release/TIC-0.2.0-alpha-SE-VR.zip`. The [test guide](development/docs/testing/README.md)
+separates offline verification from in-game checks with a virtual headset.
+
+[Repository](https://github.com/Vhodnoylogin/tic) · Developed with [OpenAI Codex](https://github.com/openai/codex).

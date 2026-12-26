@@ -1,6 +1,6 @@
 """Build original TIC alpha meshes and DDS textures using an external PyNifly install.
 
-The billet input is exported by ForgeModelTests --export, so its vertex and triangle
+The billet input is exported by tic-model-tests --export, so its vertex and triangle
 ordering is exactly the ordering used by the native simulation. PyNifly is a build
 dependency only and is not copied into the mod package.
 """
@@ -17,16 +17,33 @@ import sys
 
 def dds(path: Path, width: int, height: int, pixel):
     """Write an uncompressed BGRA8 DDS accepted by the Skyrim D3D11 renderer."""
-    header = [124, 0x100F, height, width, width * 4, 0, 0]
+    assert width == height and width > 0 and width & (width - 1) == 0
+    # Mipmaps keep fine, high-frequency surfaces stable in motion in the HMD.
+    header = [124, 0x2100F, height, width, width * 4, 0, width.bit_length()]
     header += [0] * 11
     header += [32, 0x41, 0, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000]
-    header += [0x1000, 0, 0, 0, 0]
+    header += [0x401008, 0, 0, 0, 0]
     assert len(header) == 31
     body = bytearray()
-    for y in range(height):
-        for x in range(width):
-            r, g, b, a = pixel(x, y)
+    level = [pixel(x, y) for y in range(height) for x in range(width)]
+    while width:
+        for r, g, b, a in level:
             body.extend((b, g, r, a))
+        reduced = []
+        for y in range(height // 2):
+            for x in range(width // 2):
+                offset = y * 2 * width + x * 2
+                values = [level[offset+i] for i in (0, 1, width, width+1)]
+                channels = [round(sum(c) / 4) for c in zip(*values)]
+                if path.stem.endswith('_n'):
+                    vector = [c / 127.5 - 1 for c in channels[:3]]
+                    length = math.hypot(*vector)
+                    if length > 0:
+                        channels[:3] = [round((1 + c / length) * 127.5) for c in vector]
+                reduced.append(channels)
+        level = reduced
+        width //= 2
+        height //= 2
     path.write_bytes(b"DDS " + struct.pack("<31I", *header) + body)
 
 
@@ -72,19 +89,27 @@ def horn():
     sides, rings = 12, 5
     for j in range(rings):
         t = j / (rings - 1)
-        radius = 8 * (1 - t) + 0.35 * t
+        radius = 7.2 * (1 - t) + 0.35 * t
         for i in range(sides):
             angle = i * math.tau / sides
-            vertices.append((radius * math.cos(angle), 28 + 27 * t,
-                             -7 + radius * math.sin(angle)))
-            length = math.sqrt(1 + (7.65 / 27) ** 2)
-            normals.append((math.cos(angle) / length, (7.65 / 27) / length,
+            vertices.append((radius * math.cos(angle), 26 + 29 * t,
+                             -7.3 + radius * math.sin(angle)))
+            length = math.sqrt(1 + (6.85 / 29) ** 2)
+            normals.append((math.cos(angle) / length, (6.85 / 29) / length,
                             math.sin(angle) / length))
     for j in range(rings - 1):
         for i in range(sides):
             a, b = j*sides+i, j*sides+(i+1)%sides
             c, d = a+sides, b+sides
             tris.extend([(a,c,b),(b,c,d)])
+    # Close both end caps. An open base leaves a black gap under the horn.
+    for j, sign in ((0,-1),(rings-1,1)):
+        centre = len(vertices)
+        vertices.append((0,26+29*j/(rings-1),-7.3))
+        normals.append((0,sign,0))
+        for i in range(sides):
+            u, v = j*sides+i, j*sides+(i+1)%sides
+            tris.append((centre,u,v) if sign<0 else (centre,v,u))
     return vertices, normals, tris
 
 
@@ -204,12 +229,20 @@ def convert_dynamic(path: Path):
 
 
 def make_shape(pynifly, nifdefs, constants, nif, name, geometry, texture,
-               *, dynamic=False, emissive=(0.0, 0.0, 0.0), emit_mult=1.0, gloss=30.0):
+               *, dynamic=False, emissive=(0.16, 0.125, 0.09), emit_mult=1.0, gloss=30.0):
     vertices, normals, tris = geometry
     props = nifdefs.BSTriShapeBuf()
     props.flags = 14
     props.hasFullPrecision = 1
-    uvs = [((v[0] + 40) / 80, (v[1] + 40) / 80) for v in vertices]
+    # Project depth as well as width. Top-down UVs collapse the vertical
+    # faces of tools, the block and the upright plank edges into a single line.
+    def uv(v, n):
+        x, y, z = v
+        scale = 26 if texture in ("metal", "wood", "stone", "iron") else 20
+        if abs(n[2]) >= max(abs(n[0]), abs(n[1])):
+            return x/scale, y/scale
+        return (y/scale, z/scale) if abs(n[0]) > abs(n[1]) else (x/scale, z/scale)
+    uvs = [uv(v, n) for v, n in zip(vertices, normals, strict=True)]
     shape = nif.createShapeFromData(name, vertices, tris, uvs, normals, props=props)
     shader = shape.shader.properties
     shader.Shader_Flags_1 = int(constants.ShaderFlags1.ZBUFFER_TEST
@@ -220,13 +253,16 @@ def make_shape(pynifly, nifdefs, constants, nif, name, geometry, texture,
     shader.Shader_Flags_2 = int(constants.ShaderFlags2.ZBUFFER_WRITE)
     shader.Glossiness = gloss
     shader.Spec_Color = (0.7, 0.7, 0.7)
-    shader.Spec_Str = 0.8
+    shader.Spec_Str = 0.8 if texture in ("metal", "brass", "water", "elixir") else 0.18
+    # A weak warm fill around the coals keeps handles and ingredients
+    # legible in dark cells without introducing a new game light.
     shader.Emissive_Color = (*emissive, 1.0)
     shader.Emissive_Mult = emit_mult
     shader.Alpha = 1.0
     shape.shader.properties = shader
     shape.set_texture("Diffuse", "textures\\TIC\\" + texture + ".dds")
-    shape.set_texture("Normal", "textures\\TIC\\flat_n.dds")
+    normal = texture if texture in ("metal", "wood", "coal", "stone") else "flat"
+    shape.set_texture("Normal", "textures\\TIC\\" + normal + "_n.dds")
     return shape
 
 
@@ -235,7 +271,7 @@ def main():
     parser.add_argument("--pynifly", type=Path, required=True,
                         help="External io_scene_nifly directory containing pyn and NiflyDLL.dll")
     parser.add_argument("--mesh", type=Path, required=True,
-                        help="JSON written by ForgeModelTests --export PATH")
+                        help="JSON written by tic-model-tests --export PATH")
     parser.add_argument("--out", type=Path, required=True,
                         help="Generated Data directory (meshes/TIC and textures/TIC are created)")
     args = parser.parse_args()
@@ -252,14 +288,8 @@ def main():
     textures.mkdir(parents=True, exist_ok=True)
     def noise(x, y):
         return ((x * 13 + y * 7 + x * y * 3) % 13) - 6
-    dds(textures / "metal.dds", 32, 32,
-        lambda x,y: (105+noise(x,y),107+noise(x,y),110+noise(x,y),255))
-    dds(textures / "wood.dds", 32, 32,
-        lambda x,y: (93+noise(x//2,y)//2,56+noise(x//2,y)//2,30,255))
-    dds(textures / "stone.dds", 32, 32,
-        lambda x,y: (76+noise(x,y),73+noise(x,y),69+noise(x,y),255))
-    dds(textures / "coal.dds", 32, 32,
-        lambda x,y: (80+noise(x,y),26+noise(x,y)//2,8,255))
+    from workshop_materials import generate_surfaces
+    generate_surfaces(dds, textures)
     dds(textures / "marker.dds", 4, 4, lambda x,y: (255,210,70,255))
     dds(textures / "flat_n.dds", 4, 4, lambda x,y: (128,128,255,255))
 
@@ -267,7 +297,9 @@ def main():
     def build(filename, specs):
         path = meshes / filename
         nif = pynifly.NifFile()
-        nif.initialize("SKYRIMSE", str(path), root_name="TICScene")
+        # Loose meshes attached to a cell need their own fade root. Ordinary
+        # NiNode roots load and update bounds but can remain invisible in game.
+        nif.initialize("SKYRIMSE", str(path), root_type="BSFadeNode", root_name="TICScene")
         expected = []
         for name, geometry, texture, kwargs in specs:
             make_shape(pynifly, nifdefs, nifconstants, nif, name, geometry, texture, **kwargs)
@@ -279,6 +311,8 @@ def main():
                 raise ValueError("Dynamic conversion requires a single-shape NIF")
             convert_dynamic(path)
         reread = pynifly.NifFile(str(path))
+        if reread.root.blockname != "BSFadeNode" or reread.root.flags & 1:
+            raise RuntimeError("Invisible or unsupported NIF root: " + filename)
         actual = []
         for shape, (name, vertices, triangles, dynamic) in zip(reread.shapes, expected, strict=True):
             if shape.name != name or len(shape.verts) != vertices or len(shape.tris) != triangles:
@@ -297,16 +331,13 @@ def main():
                    for a,b in zip(v,w,strict=True)) > 0.00001:
                 raise RuntimeError("NIF read-back changed vertex positions: " + filename)
             actual.append({"name":name,"type":shape.blockname,"vertices":vertices,"triangles":triangles,
-                           "diffuse":shape.textures["Diffuse"],"shaderFlags1":flags,
+                           "diffuse":shape.textures["Diffuse"],"normal":shape.textures["Normal"],"shaderFlags1":flags,
                            "emissiveColor":list(shape.shader.properties.Emissive_Color),
                            "emissiveMultiplier":shape.shader.properties.Emissive_Mult})
-        manifests.append({"file":"meshes/TIC/"+filename,"shapes":actual})
+        manifests.append({"file":"meshes/TIC/"+filename,"root":reread.root.blockname,"shapes":actual})
 
     build("billet.nif", [("TICBillet", billet, "metal", {"dynamic":True})])
-    build("hammer.nif", [
-        ("TICHammerHead",box((-7,-4,-4),(7,4,4)),"metal",{}),
-        ("TICHammerHandle",box((-1.4,-1.4,-27),(1.4,1.4,-3)),"wood",{"gloss":8}),
-    ])
+    build("billetvr.nif", [("TICBilletVR", billet, "metal", {})])
     tongs = []
     for sign, label in ((-1,"Left"),(1,"Right")):
         z = sign*0.65
@@ -319,24 +350,9 @@ def main():
             tongs.append(("TICTongs"+label+str(i),bar(start,end,width,depth),"metal",{}))
     tongs.append(("TICTongsPivot",rivet(0,-9.625,-1.8,1.8,1.9),"metal",{}))
     build("tongs.nif",tongs)
-    build("anvil.nif", [
-        ("TICAnvilFace",box((-12,-28,-6),(12,28,0)),"metal",{}),
-        ("TICAnvilBody",box((-8,-19,-32),(8,19,-6)),"metal",{}),
-        ("TICAnvilBase",box((-18,-29,-42),(18,29,-32)),"metal",{}),
-        ("TICAnvilStand",box((-21,-31,-55),(21,31,-42)),"wood",{"gloss":5}),
-        ("TICAnvilHorn",horn(),"metal",{}),
-    ])
-    forge = [("TICCoals",box((-20,-20,-2),(20,20,0)),"coal",
-              {"emissive":(0.7,0.15,0.01),"emit_mult":3.0,"gloss":3})]
-    for i, (lo,hi) in enumerate([
-        ((-28,-28,-10),(-20,28,6)), ((20,-28,-10),(28,28,6)),
-        ((-20,-28,-10),(20,-20,6)), ((-20,20,-10),(20,28,6)),
-        ((-27,-27,-55),(27,27,-10)),
-    ]):
-        forge.append(("TICForgeStone"+str(i),box(lo,hi),"stone",{"gloss":3}))
-    build("forge.nif", forge)
-    build("marker.nif", [("TICAim",box((-0.7,-0.7,0),(0.7,0.7,0.18)),"marker",
-                           {"emissive":(1.0,0.65,0.05),"gloss":2})])
+    from workshop_assets import generate, build_smithy
+    build_smithy(build, box, rivet, horn)
+    generate(build, box, rivet, dds, textures, noise)
     manifest = {"schema":1,"source":"Original TIC procedural geometry and textures",
                 "units":"Skyrim units; billet X across width, Y along length, bottom Z=0",
                 "billetInputSha256":hashlib.sha256(args.mesh.read_bytes()).hexdigest(),
@@ -345,10 +361,13 @@ def main():
                     "wrapperSha256":hashlib.sha256((library/"pyn/pynifly.py").read_bytes()).hexdigest(),
                     "dllSha256":hashlib.sha256((library/"NiflyDLL.dll").read_bytes()).hexdigest()},
                 "models":manifests,"files":{}}
-    for directory in (meshes,textures):
-        for path in sorted(directory.iterdir()):
-            if path.suffix.lower() in (".nif",".dds"):
-                manifest["files"][path.relative_to(output).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    # Restrict the distribution to this invocation's models and textures.
+    files = {m["file"] for m in manifests}
+    files.update(shape["normal"].replace(chr(92), "/") for m in manifests for shape in m["shapes"])
+    files.update(shape["diffuse"].replace(chr(92), "/") for m in manifests for shape in m["shapes"])
+    for name in sorted(files):
+        path = output / name
+        manifest["files"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
     manifest_path = output.parent / "assets-manifest.json"
     manifest_path.write_text(json.dumps(manifest,indent=2)+"\n",encoding="utf-8")
     print(json.dumps({"output":str(output),"models":len(manifests),

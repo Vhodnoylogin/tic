@@ -24,6 +24,7 @@ namespace tic
         std::vector<Vec3> vertices;
         std::vector<Vec3> normals;
         std::vector<std::uint16_t> indices;
+        [[nodiscard]] double SignedVolume() const;
     };
 
     struct ForgeState

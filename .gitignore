@@ -1,4 +1,19 @@
+# Generated and local development files
 /target/
+/build/
 /dist/
+/.vs/
+.venv/
 __pycache__/
+*.pyc
 *.user
+
+# Local operator inputs and Skyrim test evidence
+*.log
+*-token.txt
+*-config.json
+build.local.json
+*.ess
+*.skse
+*.dmp
+*.bak-*

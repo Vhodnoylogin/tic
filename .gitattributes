@@ -1,0 +1,24 @@
+# Stable text files in the install archive across different Git clients.
+LICENSE text eol=lf
+README*.md text eol=lf
+*.ini text eol=crlf
+*.py text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Preserve the byte identity of historical records and upstream notices.
+architecture/graph/** -text whitespace=cr-at-eol
+development/docs/third-party/*.txt -text whitespace=cr-at-eol
+development/docs/third-party/*-EXCEPTIONS.md -text whitespace=cr-at-eol
+
+# Source archives and game assets are generated under target/. Only durable
+# binary inputs or fixtures belong in Git LFS.
+*.png filter=lfs diff=lfs merge=lfs -text
+*.jpg filter=lfs diff=lfs merge=lfs -text
+*.ico filter=lfs diff=lfs merge=lfs -text
+*.zip filter=lfs diff=lfs merge=lfs -text
+*.7z filter=lfs diff=lfs merge=lfs -text
+*.nif filter=lfs diff=lfs merge=lfs -text
+*.dds filter=lfs diff=lfs merge=lfs -text
+*.cmd text eol=crlf
+*.bat text eol=crlf

@@ -1,0 +1,478 @@
+"""Generate Skyrim Autotest inputs for TIC. No MO2, game or config is modified.
+
+Use only the disposable profiles from the workshop test notes. The VR transforms
+are calibrated for the default Core virtual HMD and TIC.ini, not real hardware.
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+
+TRIGGER = 1 << 33
+GRIP = 1 << 2
+INFO = '_root.TICAlphaInfo.'
+
+
+def equals(path, value):
+    return {'path': path, 'equals': value}
+
+
+def step(name, tool, args, *assertions, **options):
+    result = {'name': name, 'tool': tool, 'args': args, **options}
+    if assertions:
+        result['assert'] = list(assertions)
+    else:
+        result['observe'] = True
+    return result
+
+
+def hud(name, text):
+    return step(name, 'gfx', {'menu': 'HUD Menu', 'op': 'get', 'path': INFO + 'text'},
+                {'path': 'value', 'contains': text})
+
+
+def closed(name):
+    return step(name, 'gfx', {'menu': 'HUD Menu', 'op': 'get', 'path': INFO + '_visible'},
+                equals('value', False))
+
+
+def key(name, code, duration=90):
+    return step(name, 'input', {'action': 'tap', 'device': 'keyboard', 'key': code,
+                                'durationMs': duration, 'owner': {'$state': 'id'}})
+
+
+def desktop():
+    for code, title in ((66, 'Iron dagger'), (65, 'Apothecary')):
+        yield key('Enter ' + title, code)
+        yield step('Observe after ' + title, 'inspect', {'kind':'scene'}, equals('playerLoaded', True))
+        yield hud('Read ' + title, title)
+        yield key('Leave ' + title, code)
+        yield step('Check release ' + title, 'input', {'device':'keyboard', 'action':'status'})
+        yield closed('Hidden ' + title)
+
+
+def track(name):
+    return step(name, 'input', {'action':'observe', 'device':'vrTrackedSet'})
+
+
+def device(x, y, z, pitch=0, buttons=0):
+    rad = math.radians(pitch)
+    c, s = round(math.cos(rad), 8), round(math.sin(rad), 8)
+    return {
+        'matrix': [1,0,0,x, 0,c,-s,y, 0,s,c,z],
+        'controller': {'pressed': buttons, 'touched': buttons,
+                       'axes': [[0,0],[int(bool(buttons & TRIGGER)),0],[0,0],[0,0],[0,0]]},
+    }
+
+
+def hand(forge, x, y, z, pitch=0, buttons=0):
+    # Inverse of the measured mapping for this synthetic headset. The game
+    # supplies the wand transforms. A published frame is never an assertion.
+    scale, shift = (.78, 7) if forge else (.88, 0)
+    return device((shift+x*scale)/70, 1.7+(z*scale-53)/70, -(47+y*scale)/70, pitch, buttons)
+
+
+def pose(name, left, right, seconds=5, gaze=0):
+    frame = {'seq': 1, 'tMs': 0, 'originCode': 1, 'hmd': {'matrix': device(0,1.7,0,gaze)['matrix']},
+             'left': left, 'right': right}
+    return step(name, 'driver', {'action':'publish', 'holdSeconds': seconds, 'frame':frame})
+
+
+def released(name):
+    return step(name, 'driver', {'action':'status'}, equals('controlsNeutral', True), poll=True)
+
+
+def gesture(forge, entering, resume=None):
+    name = ('enter ' if entering else 'leave ') + ('forge' if forge else 'alchemy')
+    delta = .16 if forge else -.16
+    yield pose('Neutral ' + name, device(-.22,1.13,-.33), device(.22,1.13,-.33))
+    yield track('Observe neutral ' + name)
+    yield pose('Grip ' + name, device(-.22,1.13+delta,-.33,0,GRIP),
+               device(.22,1.13-delta,-.33,0,GRIP), 2.4)
+    yield track('Observe grip ' + name)
+    yield released('Lease expired ' + name)
+    yield pose('Hold neutral ' + name, device(-.22,1.13,-.33), device(.22,1.13,-.33))
+    yield track('Observe released ' + name)
+    yield track('Wait for placement ' + name)
+    yield step('World after ' + name, 'inspect', {'kind':'scene'}, equals('playerLoaded',True))
+    if entering:
+        yield track('Inspect hands ' + name)
+        yield hud('Read ' + name, resume or ('Iron dagger' if forge else 'Apothecary'))
+    else:
+        yield closed('Hidden ' + name)
+
+
+def vr_actions():
+    yield from gesture(True, True)
+    yield pose('Heat and switch target', hand(True,-46,-40,-5), hand(True,2,-20,22,0,TRIGGER), 4.2, gaze=-38)
+    yield track('Observe hands near fire')
+    yield released('Release selection trigger')
+    yield hud('Sword selected', 'Iron sword')
+    yield pose('Flip on anvil', hand(True,0,-40,-5,0,TRIGGER), hand(True,0,-20,22), .65, gaze=-38)
+    yield released('Release tongs trigger')
+    yield hud('Working other side', 'Face B')
+    yield pose('Lower hammer', hand(True,0,-40,-5), hand(True,0,-20,13), gaze=-38)
+    yield track('Check descent')
+    yield pose('Strike centre', hand(True,0,-40,-5), hand(True,0,-20,2,0,GRIP), .6, gaze=-38)
+    yield released('Release hammer')
+    yield hud('Hot hit registered', 'Rhythm 0/1')
+    yield from gesture(True, False)
+    yield from gesture(False, True)
+    yield pose('Pour water', device(-.22,1.1,-.33,0,GRIP), hand(False,0,-8,18,-90), 3.4, gaze=-38)
+    yield track('Observe jug motion')
+    yield released('Finish pouring')
+    yield hud('Knife ready', 'Blue flowers')
+    yield from gesture(False, False)
+
+
+def quantity(form, count, supply=False, label='Read'):
+    request = {'owner': 'player', 'item': {'plugin': 'Skyrim.esm', 'localId': form}}
+    if supply:
+        operation = 'object.perform'
+        request.update(action='set_fixture_inventory_quantity', quantityItems=count)
+    else:
+        operation = 'world.read'
+        request.update(observation='inventory.quantity', units='items')
+    return step(('Supply' if supply else label) + ' ' + form, 'platform',
+                {'operation': operation, 'request': request},
+                equals('inventory.quantity.items', count), timeout=16)
+
+
+def supply(ingredients, products):
+    for form, count in ingredients.items():
+        yield quantity(form, count, supply=True)
+    for form in products:
+        yield quantity(form, 0, label='Initial')
+
+
+def received(ingredients, products, expected):
+    for form in ingredients:
+        yield quantity(form, 0, label='Used')
+    for form in products:
+        yield quantity(form, int(form == expected), label='Result')
+
+
+def motion(name, left, right, hold):
+    # An observed sample separates strokes. For timed holds use one button
+    # and wait for the runner's neutral release. Never poll a publish action.
+    yield pose(name, left, right, hold or 6, gaze=-38)
+    if hold:
+        yield released('Release ' + name)
+    else:
+        yield track('Observe ' + name)
+
+
+def finish_weapon(sword):
+    ingredients = {'5ACE4': 2 if sword else 1, '800E4': 1}
+    products = ['1397E', '12EB7']
+    yield from supply(ingredients, products)
+    yield from gesture(True, True)
+
+    def move(name, x, y, z, hold=0, flip=False, select=False):
+        # Grip is 40 behind the billet. Overshoot the contact planes to
+        # tolerate small changes in virtual headset height on new game.
+        left = hand(True, x, -40, -5, 0, TRIGGER if flip else 0)
+        button = TRIGGER if select else GRIP if hold and not flip else 0
+        right = hand(True, 0, y-20, z, 0, button)
+        yield from motion(name, left, right, hold)
+
+    yield from move('Heat stock', -46, 0, 23, 4.5, select=sword)
+    yield hud('Check target', 'Iron sword' if sword else 'Iron dagger')
+    for face in ('A', 'B'):
+        if face == 'B':
+            yield from move('Reheat', -46, 0, 22, 2.0)
+            yield from move('Turn over', 0, 0, 22, .5, flip=True)
+            yield hud('Check face', 'Face B')
+        for y in (-14, -9, -3, 3, 9, 14):
+            for name, height in (('Raise', 21), ('Approach', 13), ('Strike', 2), ('Rebound', 21)):
+                yield from move(f'{name} {face} {y}', 0, y, height)
+        yield hud('Coverage ' + face, 'Near 100% / Mid 100% / Tip 100%')
+    yield from move('Heat for quench', -46, 0, 22, 2.2)
+    yield hud('Before quench', 'Face B')
+    yield from move('Immerse', 46, 0, 22, 1.5)
+    yield hud('Check bath', 'Quenched')
+    yield from move('Inspect blade', 0, 0, 22, 1.7)
+    yield hud('Blade on tongs', 'Quenched')
+    yield from gesture(True, False)
+    yield from gesture(True, True, 'Quenched')
+    yield from move('Take weapon', 0, 0, 22, 1.35, select=True)
+    yield from received(ingredients, products, products[int(sword)])
+    yield closed('Forge closed')
+
+
+def finish_potion(distil):
+    ingredients = {'77E1C': 1, '4B0BA': 1}
+    products = ['3EADD', '3EADE', '3EAF2', '3EAF4']
+    yield from supply(ingredients, products)
+    yield from gesture(False, True)
+
+    def move(name, x, y, z, tilt=0, hold=0, take=False):
+        left = device(-.28, 1.15, -.30, 0, GRIP if hold and not take else 0)
+        right = hand(False, x, y, z, tilt, TRIGGER if take else 0)
+        yield from motion(name, left, right, hold)
+
+    yield from move('Water', 0, -8, 18, -90, 2.6)
+    yield hud('Check water', 'Blue flowers')
+    for i in range(5):
+        for arc, z in enumerate((14, 11, 8, 5, 2, -1, 6, 14)):
+            yield from move(f'Knife {i+1}-{arc+1}', -28.5+3*min(i,3), -19, z)
+    yield hud('Check knife', 'Cut petals')
+    yield from move('Add petals', 0, -4, 18, -90, 1.4)
+    yield hud('Check petals', 'Wheat')
+    for i in range(5):
+        for arc, z in enumerate((24, 19, 15, 11, 8, 24)):
+            yield from move(f'Pestle {i+1}-{arc+1}', 24, -9, z)
+    yield hud('Check mortar', 'Ground wheat')
+    yield from move('Add flour', 0, -4, 18, -90, 1.4)
+    yield hud('Check mixture', 'Circle inside liquid')
+    for i in range(92):
+        angle = i * math.pi/18
+        yield from move(f'Stir {i:02}', 6*math.cos(angle), 6*math.sin(angle)-5, 18)
+    yield from move('Dip', 0, -5, 18, 0, .6)
+    yield hud('Check ladle', 'Tip ladle into a funnel')
+    yield from move('Drain', 24 if distil else -24, 26, 28, -90, 1.6)
+    yield hud('Check route', 'Distilling' if distil else 'Straining')
+    yield from move('Settle', 5, -12, 25, 0, 5.8 if distil else 2.2)
+    yield hud('Check bottle', 'Fortify health II' if distil else 'Restore health II')
+    yield from gesture(False, False)
+    yield from gesture(False, True, 'Bottled')
+    yield from move('Take potion', 5, -12, 25, 0, 1.35, take=True)
+    yield from received(ingredients, products, '3EAF4' if distil else '3EADE')
+    yield closed('Apothecary closed')
+
+
+def enter_desktop(forge, label):
+    yield key(label, 66 if forge else 65)
+    yield step('World ' + label, 'inspect', {'kind': 'scene'}, equals('playerLoaded', True))
+
+
+def leave_desktop(forge, label):
+    yield key(label, 66 if forge else 65)
+    yield step('Release ' + label, 'input', {'device': 'keyboard', 'action': 'status'})
+    yield closed('Hidden ' + label)
+
+
+def checkpoint(save):
+    action = 'save_game' if save else 'load_game'
+    request = {'action': action, 'scope': 'owned-disposable-profile', 'saveTag': 'tic-progress'}
+    if save:
+        checks = [equals('save.completed', True), equals('save.ownedByAttempt', True),
+                  equals('save.cell.formId', '0x00032AE7')]
+    else:
+        checks = [equals('lifecycle.worldReady', True), equals('lifecycle.pidChanged', False),
+                  equals('lifecycle.generationChanged', True),
+                  equals('lifecycle.destinationCell.formId', '0x00032AE7')]
+    return step(action, 'platform', {'operation': 'input.perform', 'request': request},
+                *checks, timeout=60 if save else 120)
+
+
+def desktop_save():
+    yield from enter_desktop(True, 'Forge before save')
+    yield key('Select sword', 18, 380)
+    yield hud('Initial target', 'Iron sword')
+    yield key('Move to fire', 30, 1420)
+    yield key('Rotate on coals', 57, 2270)
+    yield key('Back to anvil', 32, 1420)
+    yield key('Strike', 'mouseLeft', 590)
+    yield hud('Hit landed', 'Rhythm 0/1')
+    yield from leave_desktop(True, 'Leave forge')
+    yield from enter_desktop(False, 'Potion before save')
+    yield key('Tilt jug', 'mouseLeft', 2450)
+    yield hud('Ready to slice', 'Blue flowers')
+    yield from leave_desktop(False, 'Leave potion')
+    yield checkpoint(True)
+    yield from enter_desktop(True, 'Forge after save')
+    yield key('Switch back to dagger', 18, 380)
+    yield hud('Target changed', 'Iron dagger')
+    yield from leave_desktop(True, 'Leave before load')
+    yield from enter_desktop(False, 'Discard after save')
+    yield button('Hold Block', 'mouseRight', True)
+    yield key('Hold both attacks', 'mouseLeft', 2420)
+    yield button('Release Block', 'mouseRight', False)
+    yield closed('Discard closed station')
+    yield from enter_desktop(False, 'Check discard')
+    yield hud('Back to empty pot', 'Water')
+    yield from leave_desktop(False, 'Leave empty pot')
+    yield checkpoint(False)
+    yield from enter_desktop(True, 'Resume forge')
+    yield hud('Target restored', 'Iron sword')
+    yield hud('Hit restored', 'Rhythm 0/1')
+    yield from leave_desktop(True, 'Leave resumed forge')
+    yield from enter_desktop(False, 'Resume potion')
+    yield hud('Water restored', 'Blue flowers')
+    yield from leave_desktop(False, 'Leave resumed potion')
+    yield key('Move outside station', 17, 430)
+    yield step('Observe movement', 'inspect', {'kind': 'scene'}, equals('playerLoaded', True))
+
+
+def button(label, code, down):
+    return step(label, 'input', {'action': 'down' if down else 'up', 'device': 'keyboard',
+                                 'key': code, 'owner': {'$state':'id'}})
+
+
+def forge_desktop(practice=False):
+    ingredients, products = {'5ACE4':1, '800E4':1}, ['1397E','12EB7']
+    if practice:
+        yield from supply({'5ACE4': 1}, products)
+        yield quantity('800E4', 0, label='Missing strip')
+    else:
+        yield from supply(ingredients, products)
+    yield from enter_desktop(True, 'Open forge')
+    yield hud('Check dagger', 'Iron dagger')
+    yield key('Go left', 30, 1420)
+    yield key('Wait at the fire', 'mouseRight', 3800)
+    yield key('Bring to centre', 32, 1420)
+    yield key('Present heel', 17, 380)
+    yield hud('Hot', 'Face A')
+    for face in ('A','B'):
+        if face == 'B':
+            yield key('Centre length', 17, 380)
+            yield key('Move back to coals', 30, 1420)
+            yield key('Reheat before turning', 'mouseRight', 2400)
+            yield key('Return to anvil', 32, 1420)
+            yield key('Present tip', 31, 380)
+            yield button('Hold block', 'mouseRight', True)
+            yield key('Turn stock', 57, 350)
+            yield button('Release block', 'mouseRight', False)
+            yield hud('Flip observed', 'Face B')
+        for i in range(5):
+            if i:
+                yield key(f'Slide {face} {i}', 31 if face == 'A' else 17, 170)
+            yield key(f'Blow {face} {i}', 'mouseLeft', 435)
+            yield hud(f'After blow {face} {i}', 'Face '+face if i < 4 else 'Near 100% / Mid 100% / Tip 100%')
+    yield key('Recenter stock', 31, 380)
+    yield key('Return to fire', 30, 1420)
+    yield key('Final heat', 'mouseRight', 2900)
+    yield hud('Heat before bath', 'Face B')
+    yield key('Go to bath', 32, 2880)
+    for i in range(22):
+        yield step(f'Observe bath {i}', 'inspect', {'kind': 'scene'}, equals('playerLoaded', True))
+    yield hud('Quenched', 'Quenched')
+    yield from leave_desktop(True, 'Close finished forge')
+    yield from enter_desktop(True, 'Reopen finished forge')
+    yield hud('Blade restored', 'Quenched')
+    if practice:
+        yield key('Try without strip', 'mouseLeft', 1400)
+        yield hud('Still ready', 'Quenched')
+        for form, count in [('5ACE4', 1), ('800E4', 0), ('1397E', 0), ('12EB7', 0)]:
+            yield quantity(form, count, label='Refused')
+        yield quantity('800E4', 1, supply=True)
+        yield key('Short tap', 'mouseLeft', 290)
+        yield hud('After short tap', 'Quenched')
+        yield key('Choose practice', 'mouseRight', 1360)
+        for form, count in [('5ACE4', 1), ('800E4', 1), ('1397E', 0), ('12EB7', 0)]:
+            yield quantity(form, count, label='Practice')
+        yield closed('Practice closed')
+        yield from enter_desktop(True, 'Fresh forge')
+        yield hud('New metal', 'Rhythm 0/0')
+        yield from leave_desktop(True, 'Leave practice')
+    else:
+        yield key('Confirm weapon', 'mouseLeft', 1380)
+        yield from received(ingredients, products, '1397E')
+        yield closed('Check station closed')
+
+
+def camera(name, x, y, z):
+    # Test fixture only. The unmodified QASmoke start in the core SE test
+    # profile has an eye 50.5 above the bench and 80 behind its centre.
+    return step(name, 'camera', dict(action='drive', x=-363.26638794, y=2035.23779297,
+                                     z=7096.85009766, pitch=math.atan2(50.5-z, math.hypot(80+y,x)),
+                                     yaw=4.5416150093+math.atan2(x,80+y)))
+
+
+def brew_desktop():
+    ingredients, products = {'77E1C': 1, '4B0BA': 1}, ['3EADD','3EADE','3EAF2','3EAF4']
+    yield from supply(ingredients, products)
+    yield from enter_desktop(False, 'Open apothecary')
+    yield key('Pour water','mouseLeft',2375)
+    yield hud('Verify full pot','Blue flowers')
+    yield step('Get initial camera','camera',{'action':'get'})
+    yield step('Hold camera','camera',{'action':'freecam','on':True})
+    yield step('Read camera','camera',{'action':'get'})
+    for i in range(4):
+        yield camera('Aim at flower '+str(i), -28.5+i*3, -9, 2)
+        yield step('Verify flower view '+str(i),'camera',{'action':'get'})
+        yield key('Cut flower '+str(i),'mouseLeft',725)
+        yield step('Check actor after cut '+str(i),'inspect',{'kind':'scene'},equals('playerLoaded',True))
+        yield step('Check workshop after cut '+str(i),'gfx',
+                   {'menu':'HUD Menu','op':'get','path':INFO+'_visible'},equals('value',True))
+        yield hud('Check cutting '+str(i),f'{i+1}/4' if i != 3 else 'petal')
+    yield camera('Move bowl to pot',0,0,12)
+    yield key('Pour petals','mouseLeft',1160)
+    yield hud('Check petals','Wheat')
+    yield camera('Move to mortar',24,-9,3)
+    for i in range(4):
+        yield key('Pound wheat '+str(i),'mouseLeft',710)
+        yield hud('Check pounding '+str(i),f'{i+1}/4' if i != 3 else 'Ground wheat')
+    yield camera('Tip mortar into pot',0,0,12)
+    yield key('Pour flour','mouseLeft',1200)
+    yield hud('Check infusion','circle in pot')
+    yield camera('Begin swirl',7,0,10)
+    yield button('Lower ladle','mouseLeft', True)
+    for i in range(1,97):
+        a=2*math.pi*i/45
+        yield camera('Swirl '+str(i),7*math.cos(a),7*math.sin(a),10)
+        if i%24==0 and i<96:
+            yield hud('Check swirl '+str(i), 'turns')
+    yield button('Lift ladle', 'mouseLeft', False)
+    yield camera('Over the pot',0,0,10)
+    yield key('Scoop','mouseLeft',465)
+    yield hud('Check ladle','Aim at funnel')
+    yield camera('To sieve',-24,13,16)
+    yield key('Use filter','mouseLeft',3450)
+    yield hud('Check filtered vial','Bottled')
+    yield step('Release camera','camera',{'action':'freecam','on':False})
+    yield step('Check regular camera','camera',{'action':'get'})
+    yield from leave_desktop(False, 'Close finished pot')
+    yield from enter_desktop(False, 'Reopen finished pot')
+    yield hud('Potion restored', 'Bottled')
+    yield key('Take potion','mouseLeft',1380)
+    yield from received(ingredients, products, '3EADE')
+    yield closed('Check apothecary closed')
+
+
+def desktop_cycle():
+    yield from forge_desktop()
+    yield from brew_desktop()
+
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('case', choices=('se', 'se-save', 'se-forge', 'se-brew', 'se-cycle', 'se-guard', 'vr', 'vr-filter', 'vr-distil'))
+    parser.add_argument('--out', required=True, type=Path)
+    args = parser.parse_args()
+    vr = args.case.startswith('vr')
+    cell = 'RealmLorkhan' if vr else 'QASmoke'
+    steps = [step('Check test world', 'inspect', {'kind':'scene'}, equals('playerLoaded',True),
+                  equals('cell.editorId',cell))]
+    scenario = {'schemaVersion':1, 'name':'TIC workshop ' + args.case, 'cell':cell,
+                'requireSaveCustody':True, 'steps':steps}
+    if vr:
+        scenario['startMode'] = 'new-game'
+        steps.append(step('Verify tracking', 'input', {'device': 'vrTrackedSet', 'action': 'observe'},
+                          *(equals('frame.' + device + '.valid', True) for device in ('hmd','left','right'))))
+        if args.case == 'vr':
+            steps.extend(vr_actions())
+        else:
+            alternate = args.case == 'vr-distil'
+            steps.extend(finish_weapon(sword=alternate))
+            steps.extend(finish_potion(distil=alternate))
+        steps.append(step('Release driver', 'driver', {'action':'release'}))
+    else:
+        steps.append(step('Confirm keyboard', 'input', {'action': 'capabilities'},
+                          equals('capabilities.keyboard.ready', True),
+                          {'path': 'capabilities.keyboard.actions', 'contains': 'tap'}))
+        choices = {'se': desktop, 'se-save': desktop_save, 'se-forge': forge_desktop,
+                   'se-brew': brew_desktop, 'se-cycle': desktop_cycle,
+                   'se-guard': lambda: forge_desktop(practice=True)}
+        steps.extend(choices[args.case]())
+    if args.out.name.lower() == 'config.json':
+        parser.error('Choose a new scenario file, separate from the runner config')
+    with args.out.open('x', encoding='utf-8') as out:
+        json.dump(scenario, out, indent=2)
+        out.write('\n')
+
+
+if __name__ == '__main__':
+    main()

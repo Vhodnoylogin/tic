@@ -118,17 +118,7 @@ namespace tic
 
         double MeshVolume(const ForgeState& state)
         {
-            const auto mesh = MakeMesh(state, false);
-            double volume = 0.0;
-            for (std::size_t i = 0; i < mesh.indices.size(); i += 3) {
-                const auto& a = mesh.vertices[mesh.indices[i]];
-                const auto& b = mesh.vertices[mesh.indices[i + 1]];
-                const auto& c = mesh.vertices[mesh.indices[i + 2]];
-                volume += static_cast<double>(a.x) * (static_cast<double>(b.y) * c.z - static_cast<double>(b.z) * c.y)
-                        + static_cast<double>(a.y) * (static_cast<double>(b.z) * c.x - static_cast<double>(b.x) * c.z)
-                        + static_cast<double>(a.z) * (static_cast<double>(b.x) * c.y - static_cast<double>(b.y) * c.x);
-            }
-            return volume / 6.0;
+            return MakeMesh(state, false).SignedVolume();
         }
 
         bool ValidState(const ForgeState& state) noexcept
@@ -160,6 +150,20 @@ namespace tic
             }
             return true;
         }
+    }
+
+    double MeshData::SignedVolume() const
+    {
+        double volume = 0.0;
+        for (std::size_t i = 0; i < indices.size(); i += 3) {
+            const auto& a = vertices.at(indices.at(i));
+            const auto& b = vertices.at(indices.at(i + 1));
+            const auto& c = vertices.at(indices.at(i + 2));
+            volume += static_cast<double>(a.x) * (static_cast<double>(b.y) * c.z - static_cast<double>(b.z) * c.y)
+                    + static_cast<double>(a.y) * (static_cast<double>(b.z) * c.x - static_cast<double>(b.x) * c.z)
+                    + static_cast<double>(a.z) * (static_cast<double>(b.x) * c.y - static_cast<double>(b.y) * c.x);
+        }
+        return volume / 6.0;
     }
 
     ForgeModel::ForgeModel() noexcept
