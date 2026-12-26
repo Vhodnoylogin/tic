@@ -18,23 +18,27 @@ rapidcsv, DirectXTK and DirectXMath. In a Visual Studio developer shell, set
 `$sdk` and `$prefix` to these two directories and run
 
 ```powershell
-cmake -S . -B target/alpha -A x64 -DTIC_BUILD_PLUGIN=ON "-DTIC_COMMONLIB_DIR:PATH=$sdk" "-DCMAKE_PREFIX_PATH:PATH=$prefix" -DCOMMONLIB_ENABLE_IPO=OFF
-cmake --build target/alpha --config Release
-ctest --test-dir target/alpha -C Release --output-on-failure
+cmake -S . -B target/workshop -A x64 -DTIC_BUILD_PLUGIN=ON "-DTIC_COMMONLIB_DIR:PATH=$sdk" "-DCMAKE_PREFIX_PATH:PATH=$prefix" -DCOMMONLIB_ENABLE_IPO=OFF
+cmake --build target/workshop --config Release
+ctest --test-dir target/workshop -C Release --output-on-failure
 ```
 
 Use a fresh build tree when changing toolchains. TIC_COMMONLIB_LIBRARY optionally
 selects a prebuilt CommonLib from the same sources, flags, compiler and runtime.
 See [dependency notices](third-party/README.md).
 
+The default packaging input is `target/workshop/Release/TIC.dll`. With an
+existing `target/alpha` directory or another build tree, point `package.py --dll`
+and CheckPackage.py at that tree's Release DLL explicitly.
+
 Generate the [NIF and DDS assets](ASSETS.md) after building the
 model. Configure once more to include the VR template readback in CTest.
 
 ```powershell
-cmake -S . -B target/alpha
-ctest --test-dir target/alpha -C Release --output-on-failure
+cmake -S . -B target/workshop
+ctest --test-dir target/workshop -C Release --output-on-failure
 python -B development/tools/package.py
-python -B development/src/test/CheckPackage.py target/release/TIC-0.2.0-alpha-SE-VR.zip target/assets/assets-manifest.json target/alpha/Release/TIC.dll
+python -B development/src/test/CheckPackage.py target/release/TIC-0.2.0-alpha-SE-VR.zip target/assets/assets-manifest.json target/workshop/Release/TIC.dll
 python -B development/src/test/CheckStaging.py
 ```
 

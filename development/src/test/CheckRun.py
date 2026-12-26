@@ -36,9 +36,17 @@ def verify(scenario_path, report_path):
     require(('TIC ready: VR=' + str(vr).lower()) in log and 'TIC entered' in log and 'TIC exited' in log,
             'Missing station lifecycle')
     require('[error]' not in log and '[critical]' not in log, 'Check TIC.log for errors')
+    require(log.count('TIC entered ') == log.count('TIC exited:'), 'A station remained open')
+    heights = [float(eye) - float(table) for eye, table in
+               re.findall(r'TIC placed .*?headZ=(-?[\d.]+) stationZ=(-?[\d.]+)', log)]
+    if heights:
+        require(vr and len(heights) == log.count('TIC entered '), 'Missing VR placement')
+        require(all(abs(h - 53) < 0.05 for h in heights), 'Unexpected height for the default VR fixture')
 
     checks = 0
     positions, received = [], []
+    camera_target = None
+    free_camera = False
     for i, action in enumerate(script['steps']):
         response = read(directory / f'step-{i:03d}.json')
         for rule in action.get('assert', []):
@@ -56,9 +64,31 @@ def verify(scenario_path, report_path):
             checks += 1
         if action['tool'] == 'inspect' and 'position' in response:
             positions.append(response['position'])
+        if action['tool'] == 'camera':
+            command = action['args']
+            if command['action'] == 'freecam':
+                free_camera = command['on']
+                require(response['freeCam'] is free_camera, 'Free camera switch failed')
+                camera_target = None
+            elif command['action'] == 'drive':
+                require(free_camera and response['queued'] is False, 'No synchronous camera drive')
+                camera_target = command
+            elif command['action'] == 'get':
+                require(response['freeCam'] is free_camera, 'Unexpected camera state')
+                if free_camera:
+                    require(response['freeCamOwned'] and response['camAngles'] == 'freeCameraState',
+                            'Unexpected camera owner or angle source')
+                if camera_target:
+                    for axis in ('x', 'y', 'z', 'pitch', 'yaw'):
+                        actual = response['cam' + axis.capitalize()]
+                        delta = actual - camera_target[axis]
+                        if axis in ('pitch', 'yaw'):
+                            delta = math.remainder(delta, math.tau)
+                        require(abs(delta) < 0.001, f'Camera {axis} did not settle')
         if action['name'].startswith('Result ') and response['inventory']['quantity']['items'] == 1:
             received.append(action['name'].split()[1])
 
+    require(not free_camera, 'Free camera left active')
     strikes = len(re.findall(r'TIC strike \d+', log))
     if script['name'].endswith('se-save'):
         require('TIC loaded: hits=1, brewStep=1' in log, 'Work not restored')
@@ -78,7 +108,7 @@ def verify(scenario_path, report_path):
             require(actual == list(zip(path, path[1:])), 'Wrong brewing route')
     require(checks > 0, 'No assertions')
     return {'run': directory.name, 'case': script['name'], 'steps': len(script['steps']),
-            'assertions': checks, 'strikes': strikes, 'received': received}
+            'assertions': checks, 'strikes': strikes, 'received': received, 'vrPlacements': len(heights)}
 
 
 if __name__ == '__main__':

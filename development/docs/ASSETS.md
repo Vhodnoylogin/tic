@@ -5,7 +5,7 @@ to build them and is not shipped with the mod.
 Build after exporting the canonical simulation mesh:
 
 ```powershell
-target\alpha\Release\tic-model-tests.exe --export target\billet-mesh.json
+target\workshop\Release\tic-model-tests.exe --export target\billet-mesh.json
 python -B development/tools/build_assets.py --pynifly '..\..\Tools\morphbench-0.7.1\vendor\io_scene_nifly' --mesh target\billet-mesh.json --out target\assets\Data
 ```
 

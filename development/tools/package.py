@@ -94,7 +94,7 @@ def stage(files):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--dll', type=Path, default=ROOT / 'target/alpha/Release/TIC.dll')
+    parser.add_argument('--dll', type=Path, default=ROOT / 'target/workshop/Release/TIC.dll')
     parser.add_argument('--assets', type=Path, default=ROOT / 'target/assets/Data')
     parser.add_argument('--out', type=Path, default=ROOT / 'target/release')
     args = parser.parse_args()

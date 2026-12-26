@@ -10,9 +10,9 @@
 повторно запустите конфигурацию CMake для проверки шаблона VR.
 
 ```powershell
-ctest --test-dir target/alpha -C Release --output-on-failure
+ctest --test-dir target/workshop -C Release --output-on-failure
 python -B development/tools/package.py
-python -B development/src/test/CheckPackage.py target/release/TIC-0.2.0-alpha-SE-VR.zip target/assets/assets-manifest.json target/alpha/Release/TIC.dll
+python -B development/src/test/CheckPackage.py target/release/TIC-0.2.0-alpha-SE-VR.zip target/assets/assets-manifest.json target/workshop/Release/TIC.dll
 python -B development/src/test/CheckStaging.py
 ```
 
