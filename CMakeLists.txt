@@ -66,8 +66,13 @@ if(TIC_BUILD_PLUGIN)
   target_compile_definitions(TIC PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(TIC PRIVATE /bigobj /utf-8 /W4)
   target_precompile_headers(TIC PRIVATE <RE/Skyrim.h> <SKSE/SKSE.h>)
-  find_package(Python3 COMPONENTS Interpreter QUIET)
-  if(Python3_Interpreter_FOUND)
+endif()
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME playback COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/development/src/test/PlaybackTests.py")
+  if(TIC_BUILD_PLUGIN)
     add_test(NAME skse-query COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/development/src/test/CheckPlugin.py" "$<TARGET_FILE:TIC>")
   endif()

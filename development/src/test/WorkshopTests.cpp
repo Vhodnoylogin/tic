@@ -180,6 +180,62 @@ void TestSwing()
     Check(!sample(0, 13) && !s.Sample(Hammer({0, 0, 1}), {{0, 0, 8}}, mesh, 0.02F), "unsupported");
 }
 
+void TestSwordGaps()
+{
+    // Six local energy targets can be satisfied by repeatedly hitting the
+    // same three spots on both faces. Leave actual gaps along the blank.
+    ForgeModel model;
+    Forging forge;
+    forge.work.sword = 1;
+    const Placement fire{{-46, 0, 6}};
+    const Placement bath{{46, 0, 0}};
+    const auto strike = [&](float y)
+    {
+        if (model.Evaluate().averageTemperature < 0.65F)
+        {
+            for (int i = 0; i < 90; ++i)
+            {
+                forge.Advance(model, fire, -46, 0.05F);
+            }
+        }
+        const Vec3 contact{0, y, 3};
+        Check(model.Strike(contact, 0.55F), "sword contact");
+        Check(forge.Record(contact, 0.55F, model.GetState()).worked, "sword heat");
+        for (int i = 0; i < 12; ++i)
+        {
+            forge.Advance(model, {}, -46, 0.05F);
+        }
+    };
+    for (int face = 0; face < 2; ++face)
+    {
+        forge.work.reversed = face;
+        for (float y : {-14.0F, 0.0F, 14.0F})
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                strike(y);
+            }
+        }
+    }
+    Check(forge.Progress() == 1 && model.Evaluate().averageTemperature > 0.45F, "unworked or cold sword");
+    Check(forge.Fit(model.GetState()) < 55 && !forge.Ready(model.GetState()), "gaps ignored");
+    for (int i = 0; i < 24; ++i)
+    {
+        Check(!forge.Advance(model, bath, -46, 0.05F), "gapped sword quenched");
+    }
+    for (float y : {-10.0F, -5.0F, 5.0F, 10.0F})
+    {
+        strike(y);
+        strike(y);
+    }
+    Check(forge.Ready(model.GetState()), "working the gaps did not improve fit");
+    for (int i = 0; i < 24; ++i)
+    {
+        forge.Advance(model, bath, -46, 0.05F);
+    }
+    Check(forge.Result() == Product::Sword, "filled gaps did not allow quenching");
+}
+
 void TestForge(bool sword)
 {
     ForgeModel model;
@@ -448,6 +504,7 @@ int main()
         TestEntry();
         TestFinish();
         TestSwing();
+        TestSwordGaps();
         TestHandTools();
         for (int fps = 12; fps <= 180; ++fps)
         {

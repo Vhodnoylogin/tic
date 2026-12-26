@@ -41,6 +41,13 @@ def key(name, code, duration=90):
                                 'durationMs': duration, 'owner': {'$state': 'id'}})
 
 
+def pause(name, duration):
+    # A held Block is an input. After a long frame TIC deliberately waits
+    # for release before allowing further gestures. Leave both hands idle.
+    return step(name, 'scenario', {'action': 'run', 'steps': [{'wait': duration}]},
+                equals('ok', True), equals('stepsRun', 1), timeout=12)
+
+
 def desktop():
     for code, title in ((66, 'Iron dagger'), (65, 'Apothecary')):
         yield key('Enter ' + title, code)
@@ -310,8 +317,9 @@ def button(label, code, down):
                                  'key': code, 'owner': {'$state':'id'}})
 
 
-def forge_desktop(practice=False):
-    ingredients, products = {'5ACE4':1, '800E4':1}, ['1397E','12EB7']
+def forge_desktop(practice=False, sword=False):
+    ingredients = {'5ACE4': 2 if sword else 1, '800E4': 1}
+    products = ['1397E', '12EB7']
     if practice:
         yield from supply({'5ACE4': 1}, products)
         yield quantity('800E4', 0, label='Missing strip')
@@ -319,30 +327,40 @@ def forge_desktop(practice=False):
         yield from supply(ingredients, products)
     yield from enter_desktop(True, 'Open forge')
     yield hud('Check dagger', 'Iron dagger')
+    if sword:
+        yield key('Choose sword', 18, 300)
+        yield hud('Check sword', 'Iron sword')
+    # Shorter slides spread sword blows into the gaps on both faces.
+    # At the measured Core cadence each small slide takes about four frames.
+    pattern = (2, 2, 1, 2, 1, 2, 2) if sword else (1, 1, 1, 1, 1)
+    present, slide, hit = (435, 80, 355) if sword else (380, 170, 435)
     yield key('Go left', 30, 1420)
-    yield key('Wait at the fire', 'mouseRight', 3800)
+    yield pause('Wait at the fire', 5500 if sword else 3800)
     yield key('Bring to centre', 32, 1420)
-    yield key('Present heel', 17, 380)
+    yield key('Present heel', 17, present)
     yield hud('Hot', 'Face A')
     for face in ('A','B'):
         if face == 'B':
-            yield key('Centre length', 17, 380)
+            yield key('Centre length', 17, present)
             yield key('Move back to coals', 30, 1420)
-            yield key('Reheat before turning', 'mouseRight', 2400)
+            yield pause('Reheat before turning', 4900 if sword else 2400)
             yield key('Return to anvil', 32, 1420)
-            yield key('Present tip', 31, 380)
+            yield key('Present tip', 31, present)
             yield button('Hold block', 'mouseRight', True)
             yield key('Turn stock', 57, 350)
             yield button('Release block', 'mouseRight', False)
             yield hud('Flip observed', 'Face B')
-        for i in range(5):
+        for i, count in enumerate(pattern):
             if i:
-                yield key(f'Slide {face} {i}', 31 if face == 'A' else 17, 170)
-            yield key(f'Blow {face} {i}', 'mouseLeft', 435)
-            yield hud(f'After blow {face} {i}', 'Face '+face if i < 4 else 'Near 100% / Mid 100% / Tip 100%')
-    yield key('Recenter stock', 31, 380)
+                yield key(f'Slide {face} {i}', 31 if face == 'A' else 17, slide)
+            if count == 2:
+                yield key(f'First pass {face} {i}', 'mouseLeft', hit)
+            yield key(f'Blow {face} {i}', 'mouseLeft', hit)
+            coverage = 'Near 100% / Mid 100% / Tip 100%' if i == len(pattern) - 1 else 'Face ' + face
+            yield hud(f'After blow {face} {i}', coverage)
+    yield key('Recenter stock', 31, present)
     yield key('Return to fire', 30, 1420)
-    yield key('Final heat', 'mouseRight', 2900)
+    yield pause('Final heat', 3100 if sword else 2900)
     yield hud('Heat before bath', 'Face B')
     yield key('Go to bath', 32, 2880)
     for i in range(22):
@@ -368,73 +386,110 @@ def forge_desktop(practice=False):
         yield from leave_desktop(True, 'Leave practice')
     else:
         yield key('Confirm weapon', 'mouseLeft', 1380)
-        yield from received(ingredients, products, '1397E')
+        yield from received(ingredients, products, products[int(sword)])
         yield closed('Check station closed')
 
 
-def camera(name, x, y, z):
-    # Test fixture only. The unmodified QASmoke start in the core SE test
-    # profile has an eye 50.5 above the bench and 80 behind its centre.
-    return step(name, 'camera', dict(action='drive', x=-363.26638794, y=2035.23779297,
-                                     z=7096.85009766, pitch=math.atan2(50.5-z, math.hypot(80+y,x)),
-                                     yaw=4.5416150093+math.atan2(x,80+y)))
+def aim(name, x, y, z):
+    # Face a point in station space. The core QASmoke fixture starts at a
+    # known heading and eye height. Keep the ordinary first-person camera.
+    pitch = math.atan2(50.5 - z, math.hypot(80 + y, x))
+    yaw = 4.5416150093 + math.atan2(x, 80 + y)
+    # Apply both angles in the same DevBench request. A Papyrus SetAngle
+    # changed heading but lost pitch in this fixture. Read the resulting
+    # actor rotation separately. No command writes the player's position.
+    directions = [('z', yaw), ('x', pitch)]
+    turns = [{'tool': 'console', 'args': {'action': 'exec',
+              'command': f'player.setangle {axis} {math.degrees(angle):.6f}'}}
+             for axis, angle in directions]
+    return step(name, 'scenario', {'action': 'run', 'steps': turns},
+                equals('ok', True), equals('stepsRun', 2))
 
 
-def brew_desktop():
+def player_pose(name):
+    return step(name, 'inspect', {'kind': 'refs', 'formId': '0x00000014'}, equals('count', 1))
+
+
+def read_view(name):
+    return step(name, 'camera', {'action': 'get'}, equals('freeCam', False),
+                equals('pov', 'first'))
+
+
+def brew_desktop(distil=False):
     ingredients, products = {'77E1C': 1, '4B0BA': 1}, ['3EADD','3EADE','3EAF2','3EAF4']
     yield from supply(ingredients, products)
     yield from enter_desktop(False, 'Open apothecary')
     yield key('Pour water','mouseLeft',2375)
     yield hud('Verify full pot','Blue flowers')
-    yield step('Get initial camera','camera',{'action':'get'})
-    yield step('Hold camera','camera',{'action':'freecam','on':True})
-    yield step('Read camera','camera',{'action':'get'})
+    yield read_view('Get initial camera')
+    for axis in 'XYZ':
+        yield step('Initial angle '+axis, 'papyrus', {'action':'call', 'script':'ObjectReference',
+                   'function':'GetAngle'+axis, 'self':{'form':'0x00000014'}, 'args':[]},
+                   equals('called', True))
+    yield player_pose('Initial pose')
     for i in range(4):
-        yield camera('Aim at flower '+str(i), -28.5+i*3, -9, 2)
-        yield step('Verify flower view '+str(i),'camera',{'action':'get'})
-        yield key('Cut flower '+str(i),'mouseLeft',725)
-        yield step('Check actor after cut '+str(i),'inspect',{'kind':'scene'},equals('playerLoaded',True))
+        yield aim('Aim at flower '+str(i), -28.5+i*3, -9, 2)
+        yield player_pose('Verify flower view '+str(i))
+        yield read_view('Camera for cut '+str(i))
+        yield key('Cut flower '+str(i),'mouseLeft',282)
+        yield player_pose('Check actor after cut '+str(i))
         yield step('Check workshop after cut '+str(i),'gfx',
                    {'menu':'HUD Menu','op':'get','path':INFO+'_visible'},equals('value',True))
         yield hud('Check cutting '+str(i),f'{i+1}/4' if i != 3 else 'petal')
-    yield camera('Move bowl to pot',0,0,12)
+    yield aim('Move bowl to pot',0,0,12)
+    yield player_pose('Verify petal bowl')
     yield key('Pour petals','mouseLeft',1160)
     yield hud('Check petals','Wheat')
-    yield camera('Move to mortar',24,-9,3)
+    yield aim('Move to mortar',24,-9,3)
+    yield player_pose('Verify mortar view')
     for i in range(4):
-        yield key('Pound wheat '+str(i),'mouseLeft',710)
+        yield key('Pound wheat '+str(i),'mouseLeft',436)
+        yield player_pose('Check actor after pound '+str(i))
         yield hud('Check pounding '+str(i),f'{i+1}/4' if i != 3 else 'Ground wheat')
-    yield camera('Tip mortar into pot',0,0,12)
+    yield aim('Tip mortar into pot',0,0,12)
+    yield player_pose('Verify flour bowl')
     yield key('Pour flour','mouseLeft',1200)
     yield hud('Check infusion','circle in pot')
-    yield camera('Begin swirl',7,0,10)
-    yield button('Lower ladle','mouseLeft', True)
+    yield aim('Begin swirl',7,0,10)
+    hold = button('Lower ladle', 'mouseLeft', True)
+    # DevBench releases a held button after five seconds by default.
+    hold['args']['maxHoldMs'] = 30000
+    yield hold
     for i in range(1,97):
         a=2*math.pi*i/45
-        yield camera('Swirl '+str(i),7*math.cos(a),7*math.sin(a),10)
+        yield aim('Swirl '+str(i),7*math.cos(a),7*math.sin(a),10)
         if i%24==0 and i<96:
+            yield player_pose('Verify swirl '+str(i))
+            yield read_view('Camera during swirl '+str(i))
             yield hud('Check swirl '+str(i), 'turns')
     yield button('Lift ladle', 'mouseLeft', False)
-    yield camera('Over the pot',0,0,10)
+    yield aim('Over the pot',0,0,10)
     yield key('Scoop','mouseLeft',465)
     yield hud('Check ladle','Aim at funnel')
-    yield camera('To sieve',-24,13,16)
-    yield key('Use filter','mouseLeft',3450)
-    yield hud('Check filtered vial','Bottled')
-    yield step('Release camera','camera',{'action':'freecam','on':False})
-    yield step('Check regular camera','camera',{'action':'get'})
+    if distil:
+        yield aim('To still', 24, 13, 16)
+        yield player_pose('Verify still view')
+        yield key('Use still', 'mouseLeft', 1350)
+        yield hud('Check active receiver', 'Distilling')
+        yield pause('Let the still run', 5600)
+        yield hud('Check distilled vial', 'Bottled')
+    else:
+        yield aim('To sieve', -24, 13, 16)
+        yield player_pose('Verify sieve view')
+        yield key('Use filter', 'mouseLeft', 3450)
+        yield hud('Check filtered vial', 'Bottled')
+    yield read_view('Check regular camera')
     yield from leave_desktop(False, 'Close finished pot')
     yield from enter_desktop(False, 'Reopen finished pot')
     yield hud('Potion restored', 'Bottled')
     yield key('Take potion','mouseLeft',1380)
-    yield from received(ingredients, products, '3EADE')
+    yield from received(ingredients, products, '3EAF4' if distil else '3EADE')
     yield closed('Check apothecary closed')
 
 
 def desktop_cycle():
-    yield from forge_desktop()
-    yield from brew_desktop()
-
+    yield from forge_desktop(sword=True)
+    yield from brew_desktop(distil=True)
 
 
 def main():

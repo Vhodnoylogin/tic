@@ -1,19 +1,22 @@
 # Workshop playback in Skyrim Autotest
 
-[Русский](README.ru.md) · [Build](../engineering.md) · [Player guide](../../src/main/README.md)
+[Русский](README.ru.md) · [Build](../engineering.md) · [Player guide](../../src/main/README.md) · [0.2.0 alpha results](0.2.0-alpha.md)
 
 ## Offline checks
 
 Run CTest, CheckPackage.py and CheckStaging.py as described in the
 [build instructions](../engineering.md). The portable tests replay synthetic
-hand samples. On Windows the SKSE query test reads the library metadata and
+hand samples. If Python is available, the playback test covers passive waits,
+key ownership, aiming commands and inventory receipts on synthetic data.
+It can also run alone with `python -B development/src/test/PlaybackTests.py`.
+On Windows the SKSE query test reads the library metadata and
 checks supported runtime versions without calling SKSEPlugin_Load.
 
 The scripts exercise an owned new game through the existing DevBench input queue
 or the virtual OpenVR driver. There is no test-only way to set quest state,
 strike counts, heat, brewing progress or a result inside TIC. Gameplay output
-comes from the normal SKSE plugin. The optional debug INI setting adds samples
-to TIC.log.
+comes from the normal SKSE plugin. The test profile uses the debug trace to
+record the height of each VR placement and motion samples in TIC.log.
 
 ## Configure the lab
 
@@ -77,11 +80,22 @@ pair in the same process.
 
 The `se-forge` case makes a dagger with real keyboard and attack events in the
 game queue. The `se-brew` case pours, cuts, crushes, stirs and filters. The
-`se-cycle` case runs both in one session. The brewing path drives the DevBench
-free camera in QASmoke, verifies camera angles and uses the plugin's regular
-centre ray. The eye position and heading are specific to the default fixture.
-Do not use these absolute camera coordinates in another world. The scenario
-does not move the operating system pointer or establish physical mouse feel.
+`se-cycle` case works a sword on both faces, quenches it, and distils a potion
+in the same session. Heat the stock with both attack buttons released.
+The generator uses a passive wait at the coals and during distillation.
+A frame gap over 90 ms interrupts the current input. If a button was held,
+release it before resuming. CheckRun.py checks the actual wait receipts.
+
+The brewing script reads the starting angles through Papyrus. Each aim uses
+a synchronous DevBench scenario with two console commands on the disposable
+player, `player.setangle z` for yaw and `player.setangle x` for pitch in degrees.
+It never writes player coordinates. At checkpoints the verifier compares
+the observed actor rotation to those angles in radians and checks that the actor
+and camera remain in place. TIC uses the ordinary first-person camera ray.
+The pose assumes the unmodified QASmoke heading and eye height. The
+stirring action uses an explicit 30 s maximum hold and a matching release.
+No OS cursor movement or physical mouse test is involved.
+
 The `se-guard` case attempts an exchange without a leather strip. It checks
 that the ingot and blade survive, supplies the strip, tries a short tap and
 chooses practice. Both materials must remain and no weapon may be issued.
@@ -104,14 +118,20 @@ that must remain absent. Timing and headset offsets can vary between hosts.
 Inspect a failed contact in the sampled poses and the game log before changing
 the test trajectory.
 
+For image checks, inspect the game client separately from the window frame.
+A black RGB area with a visible border does not establish visibility of the
+station. The local SE buffer readback in the [alpha report](0.2.0-alpha.md)
+is a separate diagnostic and is unnecessary for replay.
+
 Keep stdout, stderr, the exact scenario and build hashes along with the run
 directory. Check result passed, restored true and launchNoticeClosed true,
 then inspect state.json, result.json, steps.jsonl, step-*.json and evidence/TIC.log.
 Confirm the heat and hit changes, the exposed face, the transition to the knife
 and hidden HUD after exit. For exchanges compare actual player GetItemCount
 before and after. Use only generated attempt-owned checkpoints for save tests.
-CheckRun.py compares the actual response files with the requested assertions
-and correlates them with the TIC log. It reads only local artifacts. A matching
+CheckRun.py compares the saved responses with the action log and the
+requested assertions. It checks key ownership and release, the measured VR
+placement height in trace mode, and the TIC log. It reads only local artifacts. A matching
 HUD value cannot establish whether the world models were rendered. Inspect
 a game frame from the same attempt for that.
 After testing, use another setup slot with MO2 closed to retire the dedicated
