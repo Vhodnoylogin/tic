@@ -64,6 +64,23 @@ def run(edition, fixture):
     assert 'archive layout' in proc.stderr and not output.exists() and not mod.exists()
     broken.unlink()
     invoke('--trace', '--archive', str(ARCHIVE))
+
+    def check_copy(digest, *options, ok=True):
+        # This path must work without access to the build directory.
+        command = [sys.executable, '-B', str(Path(__file__).with_name('CheckPackage.py')),
+                   str(ARCHIVE), '--sha256', digest, '--staged', str(mod), *options]
+        proc = subprocess.run(command, capture_output=True, text=True)
+        assert (proc.returncode == 0) == ok, proc.stderr
+        if ok:
+            assert 'Matched 101 runtime files' in proc.stdout
+
+    good = sha256(ARCHIVE.read_bytes()).hexdigest()
+    check_copy(good.upper())
+    check_copy('0'*64, ok=False)
+    texture = mod / 'textures/TIC/wine.dds'
+    texture.write_bytes(b'changed after staging')
+    check_copy(good, ok=False)
+    texture.write_bytes(files['textures/TIC/wine.dds'])
     assert all(p.read_bytes()==data for p,data in before.items())
     assert not list(output.rglob('*.ess')) and not list(output.rglob('*.skse'))
     assert (output/'plugins.txt').read_bytes()==(template/'plugins.txt').read_bytes()
@@ -72,6 +89,8 @@ def run(edition, fixture):
     assert (mod/'SKSE/Plugins/TIC.ini').read_text().count('Trace=1')==1
     if edition == 'VR':
         invoke('--trace', '--left-handed')
+        check_copy(good, ok=False)
+        check_copy(good, '--left-handed')
         assert 'LeftHanded=1' in (mod/'SKSE/Plugins/TIC.ini').read_text()
     else:
         invoke('--left-handed', ok=False)

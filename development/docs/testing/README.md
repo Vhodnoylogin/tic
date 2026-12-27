@@ -74,7 +74,19 @@ are required. No saves are copied. Inspect the selected profile for conflicting
 hotkeys or other providers. End the setup ticket before using a managed run.
 To compare the staged runtime with the archive, add `--staged "$mo2/mods/test_TIC_Workshop_SE"`
 to the CheckPackage.py command, substituting the matching mod folder for VR.
-The only additional INI setting accepted is a debug trace.
+A trace setting is allowed in the test copy. For a previously verified ZIP
+you can remove the build tree and pass the SHA-256 from its original full
+check as `$digest`. Use the digest for the matching revision in the
+[report](../../src/test/results/0.3.0-alpha.md#tested-revisions). The retained
+archive check compares the exact ZIP, its entry list and digests, and
+the two billet streams. A new ZIP still needs the full build check.
+
+```powershell
+python -B development/src/test/CheckPackage.py target/release/TIC-0.3.0-alpha-SE-VR.zip --sha256 $digest --staged "$mo2/mods/test_TIC_Workshop_SE"
+```
+
+Omit `--staged` when checking the archive alone. For VR use its own test mod
+path. The `--left-handed` switch permits the corresponding VR hand setting.
 The older mode with no `--autotest` option is a standalone desktop profile
 builder and does not supply the Autotest base mods.
 

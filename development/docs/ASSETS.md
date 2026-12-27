@@ -36,6 +36,10 @@ updates only float3 positions and the bounding sphere in memory. VR NiStream
 reads this private buffer on entry and after each accepted hit. It never
 round-trips a live scene through the model cache or writes to the game folder.
 Keep this file loose in the mod so the virtual filesystem can serve it.
+CheckPackage.py interleaves the SE float4 positions and packed attributes
+in memory. All 594 records and 1,184 triangles must then match the VR
+template byte for byte. This checks texture coordinates, normals and
+tangents as well as the geometry in the shipping ZIP.
 
 The billet has 594 vertices and 1184 triangles and uses exactly the simulation mesh's
 ordering. Its bottom is Z=0, X crosses the width and Y runs along its length. The anvil's
