@@ -17,8 +17,9 @@ def local(hand, forge, left):
     return (*grip, -m[2], m[10], -m[6], m[1], -m[9], m[5])
 
 
-def sequence(steps, forge, left, cadence):
-    for step in steps:
+def sequence(steps, forge, left, cadence, publish_only=None):
+    steps = list(steps)
+    for index, step in enumerate(steps):
         args = step['args']
         if step['tool'] != 'driver' or args['action'] != 'publish':
             continue
@@ -33,7 +34,17 @@ def sequence(steps, forge, left, cadence):
         primary, secondary = (int(bool(item['controller']['pressed'] & scripts.TRIGGER)) for item in (tool, support))
         # Untimed publishes are replaced by the following action. Vary the
         # synthetic publish/observe interval, keeping explicit lease durations.
-        duration = cadence if args['holdSeconds'] == 6 else args['holdSeconds']
+        duration = args['holdSeconds']
+        if duration == 6:
+            duration = cadence
+            if publish_only is not None and step['name'].startswith('Stir '):
+                # Model the cost of each synchronous observation from the
+                # generated sequence, including the HUD read at one turn.
+                duration = publish_only
+                for following in steps[index+1:]:
+                    if following['tool'] == 'driver':
+                        break
+                    duration += cadence - publish_only
         yield (duration, primary, secondary, *local(tool, forge, left), *local(support, forge, left))
 
 
@@ -55,11 +66,13 @@ def cases(slow):
                     int(form, 16), 0, False, 4, 4, 10)
 
 
-def verify(executable, cadence):
+def verify(executable, cadence, publish_only=None):
     problems = Counter()
     count = 0
-    for name, left, forge, actions, expected in cases(slow=cadence == .25):
-        poses = list(sequence(actions, forge, left, cadence))
+    for name, left, forge, actions, expected in cases(slow=cadence == .25 and publish_only is None):
+        if forge and publish_only is not None:
+            continue
+        poses = list(sequence(actions, forge, left, cadence, publish_only))
         rows = [(int(forge), int(left), len(poses)), *poses]
         payload = ''.join(' '.join(map(str, row)) + '\n' for row in rows)
         answers = subprocess.check_output([str(executable)], input=payload, text=True, timeout=15)
@@ -87,4 +100,6 @@ def verify(executable, cadence):
 if __name__ == '__main__':
     model = Path(sys.argv[1]).resolve(strict=True)
     total = sum(verify(model, interval) for interval in (.075, .12, .20, .25))
-    print(f'{total} virtual trajectories passed with both hands, nine rates and five height offsets.')
+    mixed = verify(model, .25, publish_only=.125)
+    print(f'{total} fixed and {mixed} mixed-interval trajectories passed with both hands, '
+          'nine rates and five height offsets.')

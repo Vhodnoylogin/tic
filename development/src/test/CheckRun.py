@@ -31,6 +31,34 @@ def observations(path):
     return rows
 
 
+def check_tracked_pair(published, observed):
+    """Compare the requested driver pose with DevBench's in-game OpenVR read."""
+    require(observed['device'] == 'vrTrackedSet' and observed['action'] == 'observe',
+            'Missing OpenVR tracking observation')
+    frame = observed['frame']
+    require(frame['originCode'] == published['originCode'], 'Changed tracking origin')
+    devices = ('hmd', 'left', 'right')
+    # OpenVR reserves index 0 for the HMD. Running_OK is 200. A valid
+    # transform can still belong to a controller that has lost tracking.
+    indices = [frame[name]['index'] for name in devices]
+    require(indices[0] == 0 and all(type(i) is int and 0 <= i < 64 for i in indices)
+            and len(set(indices)) == 3, 'Unexpected OpenVR device indices')
+    for name in devices:
+        expected, actual = published[name], frame[name]
+        require(actual.get('trackingResult') == 200
+                and all(actual[key] is True for key in ('valid', 'available', 'connected')),
+                f'{name} was not tracked')
+        # The input uses metres and the readback is float32. A tolerance
+        # of 0.1 mm covers rounding without accepting the adjacent stroke.
+        a, b = expected['matrix'], actual['matrix']
+        require(len(a) == len(b) == 12 and all(abs(x-y) <= 1e-4 for x, y in zip(a, b)),
+                f'Unexpected {name} transform')
+        if name != 'hmd':
+            for button in ('pressed', 'touched', 'axes'):
+                require(expected['controller'][button] == actual['controller'][button],
+                        f'Unexpected {name} {button}')
+
+
 def check_wait(action, response):
     operation, = action['args']['steps']
     duration = operation['wait']
@@ -165,13 +193,40 @@ def check_forging(log, case, received):
     require(len(completed) == len(blade) + int(practice), 'Quench and crafted blades disagree')
     for (count, fit), form in zip(completed, blade or ['1397E']):
         require((55 if form == '12EB7' else 35) <= fit <= 100, 'Quenched below the fit threshold')
-        if case in ('vr-gaps', 'vr-workshop-magicka'):
+        if case in ('vr-gaps', 'vr-workshop-magicka', 'vr-left-magicka'):
             require(count == 16, 'Missing or duplicated VR repair contacts')
+        elif case in ('vr-left', 'vr-left-stamina'):
+            require(count == 12, 'Missing or duplicated left-handed contacts')
     pending = int(case in ('vr', 'se-save', 'se-formula-save', 'se-workshop-save'))
     total = sum(n for n, _ in completed) + len(hits)
     require(len(hits) == pending and log.count('TIC strike ') == total
             and log.count('TIC quenched:') == len(completed), 'Unexpected unfinished work or incomplete log')
     return total, [fit for _, fit in completed]
+
+
+def vr_contacts(log, steps):
+    """Match actual strike coordinates and faces with the intended stroke order."""
+    expected = []
+    for action in steps:
+        if action['tool'] != 'driver' or action['args']['action'] != 'publish':
+            continue
+        name = action['name']
+        target = re.fullmatch(r'(?:Strike ([AB])|Repair Strike) (-?\d+)', name)
+        if target:
+            # The separate repair pass follows the second face.
+            expected.append((target[1] or 'B', int(target[2])))
+        elif name == 'Strike centre':
+            expected.append(('B', 0))
+    contacts = re.findall(r'TIC strike \d+ y=(-?[\d.]+) zone=(\d+) force=([\d.]+) heat=([\d.]+)', log)
+    require(len(contacts) == len(expected) == log.count('TIC strike '), 'Incomplete strike trajectory')
+    errors = []
+    for i, ((face, y), (actual, zone, force, heat)) in enumerate(zip(expected, contacts), 1):
+        expected_zone = (3 if face == 'B' else 0) + (0 if y < -6 else 1 if y < 6 else 2)
+        error = abs(float(actual) - y)
+        require(int(zone) == expected_zone and error < .5, f'Wrong face or location at VR strike {i}')
+        require(0 < float(force) <= 1 and .45 <= float(heat) <= .95, f'Unworked VR strike {i}')
+        errors.append(error)
+    return round(max(errors), 2) if errors else None
 
 
 def bottle_quality(log, received):
@@ -244,6 +299,31 @@ def check_fingers(log, vr, left_handed=False):
     return {'build': int(build[1]), 'poses': sorted(poses)}
 
 
+def first_turn(text):
+    match = re.search(r'Circle inside liquid \| (\d+(?:\.\d+)?)/2 turns', text)
+    require(match and .8 <= float(match[1]) <= 1.1, 'Unexpected winding after one VR revolution')
+    return float(match[1])
+
+
+def confirmation_progress(name, text):
+    """The HUD must show a cancellable hold, never a completed exchange."""
+    action = 'Discard' if name == 'Preview practice' else 'Take'
+    match = re.fullmatch(action + r' ([1-9]0)% \| Release to cancel', text.splitlines()[-1])
+    require(match, f'Invalid confirmation at {name}')
+    return int(match[1])
+
+
+def check_pose_coverage(fingers, left_handed, received):
+    if fingers is None:
+        return
+    tool, tongs = ('L', 'R') if left_handed else ('R', 'L')
+    poses = set(fingers['poses'])
+    if any(item in BOTTLES for item in received):
+        require({(tool, 1), (tool, 3), (tool, 0)} <= poses, 'Incomplete vessel and handle poses')
+    if any(item in ('1397E', '12EB7') for item in received):
+        require({(tool, 1), (tongs, 2), (tool, 0), (tongs, 0)} <= poses, 'Missing hammer or tongs')
+
+
 def verify(scenario_path, report_path):
     script = read(scenario_path)
     report = read(report_path)
@@ -272,13 +352,15 @@ def verify(scenario_path, report_path):
             'Missing station lifecycle')
     require('[error]' not in log and '[critical]' not in log, 'Check TIC.log for errors')
     placements, spread = check_placements(log, vr)
-    left_handed = script['name'].endswith('vr-left')
+    left_handed = script['name'].split()[-1] in ('vr-left', 'vr-left-magicka', 'vr-left-stamina')
     if vr:
         require(re.search(r'TIC ready: VR=true .*?leftHand=' + str(left_handed).lower() + r'\b', log),
                 'The configured tool hand does not match this scenario')
     fingers = check_fingers(log, vr, left_handed)
 
-    checks = 0
+    previews = {}
+    checks = tracked_pairs = 0
+    held_left_frame = winding = None
     positions, received = [], []
     supplied, depleted, practice = {}, set(), {}
     view_origin = None
@@ -302,8 +384,23 @@ def verify(scenario_path, report_path):
                 raise ValueError('Unsupported condition')
             require(valid, f"Unexpected result for {i} {action['name']} at {rule['path']}")
             checks += 1
+        if action['tool'] == 'gfx' and action['name'] == 'First full circle':
+            winding = first_turn(response['value'])
+        if action['tool'] == 'gfx' and action['name'].startswith('Preview '):
+            previews[action['name']] = confirmation_progress(action['name'], response['value'])
         if action['tool'] == 'input':
             check_buttons(action['args'], response, directory.name, held)
+            if vr and i and action['args'].get('device') == 'vrTrackedSet':
+                prior = script['steps'][i-1]
+                if prior['tool'] == 'driver' and prior['args']['action'] == 'publish':
+                    check_tracked_pair(prior['args']['frame'], response)
+                    tracked_pairs += 1
+                    if prior['name'] == 'Keep only left trigger':
+                        held_left_frame = prior['args']['frame']
+                elif action['name'] == 'Recheck held left trigger':
+                    require(held_left_frame is not None, 'No initial left trigger sample')
+                    check_tracked_pair(held_left_frame, response)
+                    held_left_frame = None
         if action['tool'] == 'driver' and action['args']['action'] == 'release':
             require(response['released'] and response['controlsNeutral'], 'Virtual controls still held')
         if action['tool'] == 'inspect' and 'position' in response:
@@ -311,10 +408,10 @@ def verify(scenario_path, report_path):
         if action['tool'] == 'papyrus' and action['args'].get('function', '').startswith('GetAngle'):
             initial_angles[action['args']['function'][-1]] = math.radians(response['returned'])
         if action['tool'] == 'scenario':
-            require(not vr, 'Expected desktop playback')
             if len(action['args']['steps']) == 1:
                 check_wait(action, response)
             else:
+                require(not vr, 'Unexpected camera command in VR')
                 requested_angles = intended_angles(action, response)
         if action['tool'] == 'inspect' and action['args'].get('formId') == '0x00000014':
             actor, = response['refs']
@@ -366,7 +463,8 @@ def verify(scenario_path, report_path):
                     received.append(form)
 
     require(not held, 'Keys held at the end of the scenario')
-    if script['name'].endswith(('se-cycle', 'se-brew', 'se-stamina', 'se-magicka', 'se-workshop-save')):
+    require(held_left_frame is None, 'Missing second left trigger sample')
+    if script['name'].endswith(('se-cycle', 'se-brew', 'se-stamina', 'se-magicka')):
         require(view_origin and verified_aims and len(initial_angles) == 3, 'Missing first-person aiming evidence')
     case = script['name'].split()[-1]
     check_brewing(log, case, received)
@@ -382,12 +480,17 @@ def verify(scenario_path, report_path):
         # remain outside the subsequent independent potion receipt.
         supplied = {form: count for form, count in supplied.items() if form not in practice}
     check_materials(log, supplied, depleted, received)
+    if vr:
+        count = sum(step['name'].startswith('Read enter ') for step in script['steps'])
+        require(placements == count and tracked_pairs > 0, 'Incomplete VR station or tracking evidence')
+        check_pose_coverage(fingers, left_handed, received)
     strikes, fits = check_forging(log, case, received)
+    deviation = vr_contacts(log, script['steps']) if vr else None
     quality = bottle_quality(log, received)
     require(checks > 0, 'No assertions')
     return {'run': directory.name, 'case': script['name'], 'steps': len(script['steps']),
             'assertions': checks, 'strikes': strikes, 'received': received, 'vrPlacements': placements,
-            'vrHeightSpread': spread,
+            'vrHeightSpread': spread, 'maxStrokeErrorY': deviation, 'trackedPairs': tracked_pairs, 'firstTurn': winding, 'previews': previews,
             'quenchFit': fits, 'bottleQuality': quality, 'verifiedAims': verified_aims, 'maxActorDrift': max_drift if reference_position else None,
             'sampledAttackStates': sorted(attack_states), 'vrik': fingers}
 

@@ -121,6 +121,7 @@ def vr_actions():
     yield released('Release selection trigger')
     yield hud('Sword selected', 'Iron sword')
     yield pose('Flip on anvil', hand(True,0,-40,-5,0,TRIGGER), hand(True,0,-20,22), .65, gaze=-38)
+    yield track('Observe tongs trigger')
     yield released('Release tongs trigger')
     yield hud('Working other side', 'Face B')
     for name, height in STROKE:
@@ -162,14 +163,43 @@ def received(ingredients, products, expected):
         yield quantity(form, int(form == expected), label='Result')
 
 
-def motion(name, left, right, hold):
-    # An observed sample separates strokes. For timed holds use one button
-    # and wait for the runner's neutral release. Never poll a publish action.
+def motion(name, left, right, hold, before_release=(), *, observe=True):
+    # Always sample held inputs, including short trigger presses.
+    # Never poll a publish action.
     yield pose(name, left, right, hold or 6, gaze=-38)
-    if hold:
-        yield released('Release ' + name)
-    else:
+    if hold or observe:
         yield track('Observe ' + name)
+    if hold:
+        yield from before_release
+        yield released('Release ' + name)
+
+
+def hold_preview(name, taking, supplies=None):
+    # Read while the choice is still cancellable, not on the following frame.
+    yield pause('Hold ' + name, 215)
+    s = hud('Preview ' + name, 'Take ' if taking else 'Discard ')
+    s['assert'].append({'path': 'value', 'contains': '% | Release to cancel'})
+    if supplies:
+        s['assert'].append({'path': 'value', 'contains': supplies})
+    yield s
+
+
+def inspect_result(blade, left_handed):
+    # Leave the front edge clear for the bottle. Lift a finished blade by
+    # the tongs and let the empty hammer hand fall away from the anvil.
+    label = 'blade' if blade else 'bottle'
+    left, right = device(-.38, 1.02, -.23), device(.38, 1.02, -.23)
+    if blade:
+        tongs = hand(True, -23, -28, 14)
+        if left_handed:
+            tongs['matrix'][3] *= -1
+            right = tongs
+        else:
+            left = tongs
+    yield pose('Display ' + label, left, right, gaze=-52)
+    yield track('Read display ' + label)
+    yield pause('View ' + label, 1700)
+    yield hud('Inspect ' + label + ' result', 'Quenched' if blade else 'Bottled')
 
 
 def finish_weapon(sword, *, gaps=False, left_handed=False):
@@ -178,7 +208,7 @@ def finish_weapon(sword, *, gaps=False, left_handed=False):
     yield from supply(ingredients, products)
     yield from gesture(True, True)
 
-    def move(name, x, y, z, hold=0, flip=False, select=False):
+    def move(name, x, y, z, hold=0, flip=False, select=False, before_release=()):
         # Grip is 40 behind the billet. Overshoot the contact planes to
         # tolerate small changes in virtual headset height on new game.
         left = hand(True, x, -40, -5, 0, TRIGGER if flip else 0)
@@ -190,10 +220,13 @@ def finish_weapon(sword, *, gaps=False, left_handed=False):
             left, right = right, left
             for controller in (left, right):
                 controller['matrix'][3] *= -1
-        yield from motion(name, left, right, hold)
+        yield from motion(name, left, right, hold, before_release)
 
     yield from move('Heat stock', -46, 0, 23, 5.0, select=sword)
     yield hud('Check target', 'Iron sword' if sword else 'Iron dagger')
+    if left_handed and sword:
+        yield hud('Check left trigger hint', 'Left trigger to select | Right to flip')
+        yield hud('Selection did not flip', 'Face A')
     for face in ('A', 'B'):
         if face == 'B':
             yield from move('Reheat', -46, 0, 22, 2.7)
@@ -221,9 +254,21 @@ def finish_weapon(sword, *, gaps=False, left_handed=False):
     yield hud('Check bath', 'Quenched')
     yield from move('Inspect blade', 0, 0, 22, 1.7)
     yield hud('Blade on tongs', 'Quenched')
+    yield from inspect_result(True, left_handed)
     yield from gesture(True, False)
     yield from gesture(True, True, 'Quenched')
-    yield from move('Take weapon', 0, 0, 22, 1.35, select=True)
+    if gaps:
+        action = 'Left trigger to take' if left_handed else 'Right trigger to take'
+        yield hud('Check weapon hand', action)
+        yield from move('Cancel practice', 0, 0, 22, .75, flip=True,
+                        before_release=hold_preview('practice', False))
+        yield hud('Preserved blade', action)
+        for form, count in ingredients.items():
+            yield quantity(form, count, label='Retained')
+        for form in products:
+            yield quantity(form, 0, label='Refused')
+    yield from move('Take weapon', 0, 0, 22, 1.35, select=True,
+                    before_release=hold_preview('weapon', True) if gaps else ())
     yield from received(ingredients, products, products[int(sword)])
     yield closed('Forge closed')
 
@@ -261,18 +306,49 @@ class BrewCase:
             yield hud('Check base ' + liquid, liquid)
 
 
+def cancel_bottle_reset(case):
+    # On a finished batch a single trigger is also an exchange. Drop just
+    # the right trigger during a reset and keep the left down long enough
+    # to expose an unintended purchase before releasing both.
+    left = hand(False, 5, -12, 25, 0, TRIGGER)
+    right = device(.28, 1.15, -.30, 0, TRIGGER)
+    yield from motion('Begin bottle reset', left, right, 0)
+    yield pause('Wait for reset warning', 480)
+    yield hud('Confirm reset warning', 'Discard current work?')
+    neutral = device(.28, 1.15, -.30)
+    yield from motion('Keep only left trigger', left, neutral, 2.6, before_release=(
+        pause('Exceed normal take time', 1170),
+        track('Recheck held left trigger'),
+        hud('Reset still blocked', 'Release now to keep it')))
+    yield pause('Let go of both triggers', 250)
+    yield hud('Preserved bottle', 'Left trigger to take')
+    for form, count in case.cost.items():
+        yield quantity(form, count, label='Retained')
+    for form in case.products:
+        yield quantity(form, 0, label='Refused')
+
+
 def finish_potion(distil, formula='health', *, left_handed=False):
     case = BrewCase(formula, distil)
     yield from supply(case.cost, case.products)
     yield from gesture(False, True)
 
-    def move(name, x, y, z, tilt=0, hold=0, take=False):
+    def move(name, x, y, z, tilt=0, hold=0, take=False, before_release=(), *, observe=True):
         # The cutting board and mortar stay in their physical locations.
         support = device(.28 if left_handed else -.28, 1.15, -.30, 0, GRIP if hold and not take else 0)
         tool = hand(False, x, y, z, tilt, TRIGGER if take else 0)
         left, right = (tool, support) if left_handed else (support, tool)
-        yield from motion(name, left, right, hold)
+        yield from motion(name, left, right, hold, before_release, observe=observe)
 
+    if left_handed and case.selections:
+        # Keep the left jug upright. Give only the empty right hand the
+        # trigger, then the same pour trajectory as the real jug below.
+        upright = hand(False, -12, -12, 25)
+        empty = 'Water | Tilt over pot | 0%'
+        yield from motion('Try right trigger', upright, hand(False, 5, -12, 25, 0, TRIGGER), .65)
+        yield hud('Support cannot select', empty)
+        yield from motion('Try right pour', upright, hand(False, 0, -8, 18, -90, GRIP), 2.6)
+        yield hud('Support cannot pour', empty)
     for liquid in ('Wine', 'Nord mead')[:case.selections]:
         yield from move('Select ' + liquid, 5, -12, 25, 0, .55, take=True)
         yield hud('Check base ' + liquid, liquid)
@@ -295,16 +371,31 @@ def finish_potion(distil, formula='health', *, left_handed=False):
     for i in range(116):
         angle = i * math.tau / 50
         # Place the ladle bowl at Z=6, halfway through the 2..10 scoop range.
-        yield from move(f'Stir {i:02}', 6*math.cos(angle), 6*math.sin(angle)-5, 19)
+        # Serial OpenVR queries after every point can turn two circles
+        # into a 28-second boil. Keep the trajectory, sample every 36
+        # degrees, and inspect the accumulated winding after one turn.
+        yield from move(f'Stir {i:02}', 6*math.cos(angle), 6*math.sin(angle)-5, 19,
+                        observe=i % 5 == 0)
+        if i == 50:
+            yield hud('First full circle', '/2 turns')
     yield from move('Dip', 0, -5, 19, 0, .6)
     yield hud('Check ladle', 'Tip ladle into a funnel')
-    yield from move('Drain', 24 if distil else -24, 26, 28, -90, 1.6)
-    yield hud('Check route', 'Distilling' if distil else 'Straining')
+    # The filter is active from about 1 to 3 seconds after tipping.
+    # Polling for lease expiry first can leave the HUD already at Bottled.
+    route = (pause('Wait for funnel transfer', 1350),
+             hud('Check route', 'Distilling' if distil else 'Straining'))
+    yield from move('Drain', 24 if distil else -24, 26, 28, -90, 1.6, before_release=route)
     yield from move('Settle', 5, -12, 25, 0, 5.8 if distil else 2.2)
     yield hud('Check bottle', case.title)
+    yield from inspect_result(False, left_handed)
     yield from gesture(False, False)
     yield from gesture(False, True, 'Bottled')
-    yield from move('Take potion', 5, -12, 25, 0, 1.35, take=True)
+    if case.selections:
+        yield hud('Check bottle hand', 'Left trigger to take' if left_handed else 'Right trigger to take')
+    if left_handed and formula == 'stamina':
+        yield from cancel_bottle_reset(case)
+    yield from move('Take potion', 5, -12, 25, 0, 1.35, take=True,
+                    before_release=hold_preview('bottle', True) if case.selections else ())
     yield from received(case.cost, case.products, case.expected)
     yield closed('Apothecary closed')
 
@@ -441,8 +532,10 @@ def forge_desktop(practice=False, sword=False):
         for form, count in [('5ACE4', 1), ('800E4', 0), ('1397E', 0), ('12EB7', 0)]:
             yield quantity(form, count, label='Refused')
         yield quantity('800E4', 1, supply=True)
-        yield key('Short tap', 'mouseLeft', 290)
-        yield hud('After short tap', 'Quenched')
+        yield button('Short tap', 'mouseLeft', True)
+        yield from hold_preview('cancelled take', True, 'Iron ingot + Leather strips')
+        yield button('Release before payment', 'mouseLeft', False)
+        yield hud('After short tap', 'Attack to take')
         yield key('Choose practice', 'mouseRight', 1360)
         for form, count in [('5ACE4', 1), ('800E4', 1), ('1397E', 0), ('12EB7', 0)]:
             yield quantity(form, count, label='Practice')
@@ -566,6 +659,11 @@ def brew_desktop(distil=False, formula='health'):
         for form in case.products:
             yield quantity(form, 0, label='Refused')
         yield quantity(case.liquid, 1, supply=True)
+        yield button('Hold after wine delivery', 'mouseLeft', True)
+        yield from hold_preview('wine retry', True, 'Wine + Red mountain flower + Briar heart')
+        yield button('Release after wine delivery', 'mouseLeft', False)
+        yield hud('Ready after wine delivery', 'Attack to take')
+        yield quantity(case.liquid, 1, label='Retained')
     yield key('Take potion','mouseLeft',1380)
     yield from received(case.cost, case.products, case.expected)
     yield closed('Check apothecary closed')
@@ -577,9 +675,12 @@ def desktop_cycle():
 
 
 def desktop_maintenance():
-    """Check refusals, retries and co-save custody without replacing the session."""
+    """Keep the owned save ahead of any high-volume console traffic.
+
+    se-magicka exercises the wine retry independently. Its stirring sequence
+    can overflow DevBench's 256-event history before the save operation.
+    """
     yield from forge_desktop(practice=True)
-    yield from brew_desktop(False, 'magicka')
     yield from desktop_save('stamina')
 
 
@@ -588,7 +689,8 @@ def main():
     parser.add_argument('case', choices=('se', 'se-save', 'se-forge', 'se-brew', 'se-cycle', 'se-guard',
                                          'se-formula-save', 'se-magicka', 'se-stamina', 'se-workshop-save',
                                          'vr', 'vr-filter', 'vr-distil', 'vr-magicka', 'vr-stamina',
-                                         'vr-gaps', 'vr-left', 'vr-workshop-magicka'))
+                                         'vr-gaps', 'vr-left', 'vr-workshop-magicka', 'vr-left-magicka',
+                                         'vr-left-stamina'))
     parser.add_argument('--out', required=True, type=Path)
     args = parser.parse_args()
     vr = args.case.startswith('vr')
@@ -603,10 +705,14 @@ def main():
                           *(equals('frame.' + device + '.valid', True) for device in ('hmd','left','right'))))
         if args.case == 'vr':
             steps.extend(vr_actions())
-        elif args.case in ('vr-gaps', 'vr-workshop-magicka'):
-            steps.extend(finish_weapon(sword=True, gaps=True))
-            if args.case == 'vr-workshop-magicka':
-                steps.extend(finish_potion(distil=True, formula='magicka'))
+        elif args.case in ('vr-gaps', 'vr-workshop-magicka', 'vr-left-magicka'):
+            left = args.case == 'vr-left-magicka'
+            steps.extend(finish_weapon(sword=True, gaps=True, left_handed=left))
+            if args.case != 'vr-gaps':
+                steps.extend(finish_potion(distil=True, formula='magicka', left_handed=left))
+        elif args.case == 'vr-left-stamina':
+            steps.extend(finish_weapon(sword=True, left_handed=True))
+            steps.extend(finish_potion(distil=False, formula='stamina', left_handed=True))
         elif args.case in ('vr-magicka', 'vr-stamina'):
             steps.extend(finish_potion(distil=args.case == 'vr-magicka', formula=args.case[3:]))
         else:

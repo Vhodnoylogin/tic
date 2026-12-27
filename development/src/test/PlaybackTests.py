@@ -10,16 +10,108 @@ import CheckRun as replay
 
 
 class PlaybackTests(unittest.TestCase):
+    def test_observed_controller_pair(self):
+        # A successful publish alone is insufficient. A stale, swapped or
+        # untracked device must invalidate the measurement.
+        pose = scenarios.pose('Select', scenarios.hand(True, 0, -20, 23, 0, scenarios.TRIGGER),
+                              scenarios.hand(True, 46, -40, -5))
+        expected = pose['args']['frame']
+        actual = json.loads(json.dumps(expected))
+        for i, role in enumerate(('hmd', 'left', 'right')):
+            actual[role].update(index=i, available=True, connected=True, valid=True, trackingResult=200)
+        actual['left']['matrix'][3] += 1e-7
+        response = dict(frame=actual, device='vrTrackedSet', action='observe')
+        replay.check_tracked_pair(expected, response)
+        for role, field, value in (('left', 'valid', False), ('right', 'index', 0),
+                                   ('right', 'trackingResult', 201), ('hmd', 'trackingResult', 100),
+                                   ('left', 'index', 64), ('hmd', 'index', 3),
+                                   ('hmd', 'matrix', actual['left']['matrix']),
+                                   ('left', 'controller', actual['right']['controller']),
+                                   ('left', 'matrix', [float('nan')] * 12),
+                                   ('right', 'matrix', actual['right']['matrix'][:-1])):
+            changed = dict(actual, **{role: {**actual[role], field: value}})
+            with self.subTest(role=role, field=field), self.assertRaises(ValueError):
+                replay.check_tracked_pair(expected, dict(response, frame=changed))
+        with self.assertRaises(ValueError):
+            replay.check_tracked_pair(expected, dict(response, frame=dict(actual, originCode=0)))
+
+    def test_read_receiver_before_waiting_for_driver(self):
+        for still in (False, True):
+            steps = list(scenarios.finish_potion(still, left_handed=True))
+            names = [s['name'] for s in steps]
+            start = names.index('Drain')
+            self.assertEqual(names[start:start + 5], ['Drain', 'Observe Drain',
+                             'Wait for funnel transfer', 'Check route', 'Release Drain'])
+            wait = steps[start + 2]['args']['steps'][0]['wait']
+            self.assertTrue(1000 < wait < 2000)
+            self.assertEqual(steps[start + 3]['assert'][0]['contains'],
+                             'Distilling' if still else 'Straining')
+            self.assertEqual(steps[start + 4]['args']['action'], 'status')
+
+    def test_hold_feedback_and_pose_coverage(self):
+        display = 'Quenched\rIron sword\rTake 30% | Release to cancel'
+        self.assertEqual(replay.confirmation_progress('Preview weapon', display), 30)
+        discard = display.replace('Take', 'Discard')
+        self.assertEqual(replay.confirmation_progress('Preview practice', discard), 30)
+        for malformed in (discard, display.replace('30%', '100%'), display.replace('30%', '15%'),
+                          display.replace('30%', '0%'), 'Take | Release to cancel'):
+            with self.assertRaises(ValueError):
+                replay.confirmation_progress('Preview bottle', malformed)
+        complete = [('L', 0), ('L', 1), ('L', 3), ('R', 2), ('R', 0)]
+        products = ['12EB7', '3EAFA']
+        replay.check_pose_coverage(None, True, products)
+        replay.check_pose_coverage(dict(poses=complete), True, products)
+        for omit in complete:
+            with self.assertRaises(ValueError):
+                replay.check_pose_coverage(dict(poses=[p for p in complete if p != omit]), True, products)
+        with self.assertRaises(ValueError):
+            replay.check_pose_coverage(dict(poses=complete), False, products)
+
+    def test_clear_result_view(self):
+        for left in (True, False):
+            empty = list(scenarios.inspect_result(False, left))
+            holding = list(scenarios.inspect_result(True, left))
+            for steps in (empty, holding):
+                frame = steps[0]['args']['frame']
+                self.assertLess(frame['left']['matrix'][3], 0)
+                self.assertGreater(frame['right']['matrix'][3], 0)
+                for side in ('left', 'right'):
+                    self.assertFalse(frame[side]['controller']['pressed'])
+                self.assertEqual(steps[1]['args']['device'], 'vrTrackedSet')
+                self.assertEqual(steps[2]['args']['steps'], [{'wait': 1700}])
+            for side in ('left', 'right'):
+                same = holding[0]['args']['frame'][side] == empty[0]['args']['frame'][side]
+                self.assertEqual(same, side == ('left' if left else 'right'))
+
     def test_idle_at_the_coals(self):
         for sword, practice in ((False, False), (True, False), (False, True)):
             steps = list(scenarios.forge_desktop(practice=practice, sword=sword))
             waits = [s for s in steps if s['tool'] == 'scenario']
             self.assertEqual([s['name'] for s in waits],
-                             ['Wait at the fire', 'Reheat before turning', 'Final heat'])
+                             ['Wait at the fire', 'Reheat before turning', 'Final heat'] +
+                             (['Hold cancelled take'] if practice else []))
             for step in waits:
                 pause, = step['args']['steps']
                 self.assertEqual(set(pause), {'wait'})
                 self.assertGreater(pause['wait'], 0)
+
+    def test_cancel_result_before_payment(self):
+        for left in (False, True):
+            steps = list(scenarios.finish_weapon(True, gaps=True, left_handed=left))
+            names = [s['name'] for s in steps]
+            order = ['Check weapon hand', 'Cancel practice', 'Preview practice',
+                     'Release Cancel practice', 'Preserved blade', 'Retained 5ACE4',
+                     'Refused 12EB7', 'Take weapon', 'Preview weapon', 'Result 12EB7']
+            indices = [names.index(name) for name in order]
+            self.assertEqual(indices, sorted(indices))
+            undo = steps[names.index('Cancel practice')]['args']
+            self.assertLess(undo['holdSeconds'], 1)
+            self.assertEqual(undo['frame']['right' if left else 'left']['controller']['pressed'],
+                             scenarios.TRIGGER)
+            for name, expected in [('Preview practice', 'Discard '), ('Preview weapon', 'Take ')]:
+                self.assertEqual(steps[names.index(name)]['assert'][0]['contains'], expected)
+            self.assertEqual(steps[names.index('Check weapon hand')]['assert'][0]['contains'],
+                             'Left trigger to take' if left else 'Right trigger to take')
 
     def test_wait_receipt(self):
         step = scenarios.pause('Let the still run', 5600)
@@ -108,6 +200,25 @@ class PlaybackTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 replay.check_forging(invalid, 'vr-gaps', ['12EB7'])
 
+    def test_vr_stroke_order_and_heat(self):
+        steps = list(scenarios.finish_weapon(True, gaps=True, left_handed=True))
+        rows = [(-14, 0), (-14, 0), (0, 1), (0, 1), (14, 2), (14, 2)]
+        rows += [(y, zone+3) for y, zone in rows]
+        rows += [(-9, 3), (-4, 4), (4, 4), (9, 5)]
+        log = ''.join(f'TIC strike {i+1} y={y:.2f} zone={z} force=1.00 heat=0.73 steady=false\n'
+                      for i, (y, z) in enumerate(rows))
+        self.assertEqual(replay.vr_contacts(log, steps), 0)
+        self.assertEqual(replay.vr_contacts(log.replace('y=-9.00', 'y=-8.86'), steps), .14)
+        # Each mutation keeps the number of hits. Even the fourth has
+        # both faces and all six zones accounted for.
+        for broken in (log.replace('y=-9.00', 'y=-14.00'), log.replace('heat=0.73', 'heat=0.30', 1),
+                       log.replace('force=1.00', 'force=0.00', 1), log.replace('zone=0', 'zone=3', 1)):
+            with self.assertRaises(ValueError):
+                replay.vr_contacts(broken, steps)
+        strike = 'TIC strike 1 y=0.00 zone=4 force=0.99 heat=0.88'
+        self.assertEqual(replay.vr_contacts(strike, scenarios.vr_actions()), 0)
+        self.assertIsNone(replay.vr_contacts('', scenarios.finish_potion(False)))
+
     def test_quality_tier_matches_output(self):
         for route, low, high in ((8, '3EADD', '3EADE'), (9, '3EAF7', '3EAFA')):
             def grade(value, form):
@@ -145,14 +256,21 @@ class PlaybackTests(unittest.TestCase):
 
     def test_desktop_recovery_order(self):
         steps = list(scenarios.desktop_maintenance())
-        names = [row['name'] for row in steps]
-        order = ['Cost before refusal', 'Try without strip', 'Short tap', 'Choose practice',
-                 'Practice 800E4', 'Missing before pouring', 'Missing wine', 'Try taking without wine',
-                 'Retained 77E1D', 'Supply C5348', 'Take potion', 'Result 3EAE1',
-                 'Forge before save', 'Try changing a filled jug', 'Target restored', 'Base restored']
-        indices = [names.index(label) for label in order]
-        self.assertEqual(indices, sorted(indices))
-        for row in steps:
+        wine = list(scenarios.brew_desktop(False, 'magicka'))
+        self.assertFalse(any(s['tool'] == 'scenario' and len(s['args']['steps']) > 1 for s in steps))
+        self.assertFalse(any(s['name'] in ('save_game', 'load_game') for s in wine))
+        for route, order in (
+            (steps, ['Cost before refusal', 'Try without strip', 'Short tap',
+                     'Preview cancelled take', 'Choose practice', 'Practice 800E4',
+                     'Forge before save', 'Try changing a filled jug', 'save_game',
+                     'Discard closed station', 'load_game', 'Target restored', 'Base restored']),
+            (wine, ['Missing before pouring', 'Missing wine', 'Try taking without wine',
+                    'Retained 77E1D', 'Supply C5348', 'Preview wine retry', 'Retained C5348',
+                    'Take potion', 'Result 3EAE1'])):
+            names = [row['name'] for row in route]
+            indices = [names.index(label) for label in order]
+            self.assertEqual(indices, sorted(indices))
+        for row in steps + wine:
             if row['tool'] in ('input', 'driver') and row['args'].get('action') in ('tap', 'publish'):
                 self.assertNotIn('poll', row)
 
@@ -178,6 +296,74 @@ class PlaybackTests(unittest.TestCase):
         for action in ('Knife 1-1', 'Pestle 1-1', 'Stir 20', 'Drain', 'Take potion'):
             self.assertEqual(swapped[action]['left'], ordinary[action]['right'])
             self.assertGreater(swapped[action]['right']['matrix'][3], 0)
+
+    def test_left_hand_sword_and_wine(self):
+        sword = list(scenarios.finish_weapon(True, gaps=True, left_handed=True))
+        wine = list(scenarios.finish_potion(True, 'magicka', left_handed=True))
+        steps = sword + wine
+        poses = {s['name']: s['args']['frame'] for s in steps
+                 if s['tool'] == 'driver' and s['args']['action'] == 'publish'}
+        texts = {s['name']: s['assert'][0]['contains'] for s in steps
+                 if s['tool'] == 'gfx' and s['args']['path'].endswith('.text')}
+        self.assertIn('Left trigger', texts['Check left trigger hint'])
+        self.assertEqual(texts['Ready after repair'], 'Quench on left')
+        for action in ('Heat stock', 'Take weapon', 'Select Wine', 'Take potion',
+                       'Turn over', 'Try right trigger'):
+            lead = 'right' if action in ('Turn over', 'Try right trigger') else 'left'
+            for side in ('left', 'right'):
+                buttons = poses[action][side]['controller']['pressed']
+                self.assertEqual(bool(buttons & scenarios.TRIGGER), side == lead)
+        wrong, correct = poses['Try right pour'], poses['Pour base']
+        self.assertEqual(wrong['right']['matrix'], correct['left']['matrix'])
+        self.assertEqual(wrong['left']['matrix'], poses['Try right trigger']['left']['matrix'])
+        self.assertNotEqual(wrong['left']['matrix'], correct['left']['matrix'])
+        self.assertEqual(texts['Support cannot pour'], texts['Support cannot select'])
+        self.assertIn('0%', texts['Support cannot pour'])
+        self.assertGreater(poses['Drain']['left']['matrix'][3], 0)
+        self.assertEqual(texts['Check bottle'], 'Fortify magicka II')
+        self.assertEqual([s['name'] for s in steps if s['name'].startswith('Result ')
+                          and s['assert'][0]['equals']], ['Result 12EB7', 'Result 3EAFA'])
+
+    def test_sample_stirring_without_losing_positions(self):
+        for left in (False, True):
+            route = list(scenarios.finish_potion(True, 'magicka', left_handed=left))
+            names = [s['name'] for s in route]
+            points = [name for name in names if name.startswith('Stir ')]
+            self.assertEqual(points, [f'Stir {i:02}' for i in range(116)])
+            observed = [name for name in names if name.startswith('Observe Stir ')]
+            self.assertEqual(observed, ['Observe ' + label for label in points[::5]])
+            for i, row in enumerate(route):
+                if row['tool'] != 'driver' or row['args']['action'] != 'publish':
+                    continue
+                if not row['name'].startswith('Stir '):
+                    self.assertEqual(route[i+1]['args']['device'], 'vrTrackedSet')
+            self.assertEqual(names[names.index('First full circle')-1], 'Observe Stir 50')
+        for turns in ('0.9', '1.0'):
+            self.assertEqual(replay.first_turn('Circle inside liquid | ' + turns + '/2 turns'), float(turns))
+        for bad in ('0.0', '0.7', '2.0', 'NaN'):
+            with self.assertRaises(ValueError):
+                replay.first_turn('Circle inside liquid | ' + bad + '/2 turns')
+
+    def test_release_right_during_bottle_reset(self):
+        steps = list(scenarios.finish_potion(False, 'stamina', left_handed=True))
+        names = [s['name'] for s in steps]
+        order = ['Select Wine', 'Select Nord mead', 'Check bottle hand', 'Begin bottle reset',
+                 'Confirm reset warning', 'Keep only left trigger', 'Exceed normal take time',
+                 'Recheck held left trigger', 'Reset still blocked', 'Release Keep only left trigger',
+                 'Preserved bottle', 'Retained 34C5D', 'Refused 39BE8', 'Take potion', 'Result 39BE8']
+        indices = [names.index(label) for label in order]
+        self.assertEqual(indices, sorted(indices))
+        chord = steps[names.index('Begin bottle reset')]['args']
+        single = steps[names.index('Keep only left trigger')]['args']
+        self.assertEqual(chord['frame']['left'], single['frame']['left'])
+        for side in ('left', 'right'):
+            self.assertEqual(chord['frame'][side]['controller']['pressed'], scenarios.TRIGGER)
+        self.assertEqual(single['frame']['right']['controller']['pressed'], 0)
+        duration = steps[names.index('Exceed normal take time')]['args']['steps'][0]['wait']
+        self.assertLess(1000, duration)
+        self.assertLess(duration, 1000 * single['holdSeconds'])
+        self.assertNotIn('Release Begin bottle reset', names)
+        self.assertEqual(steps[names.index('Result 39BE8')]['assert'][0]['equals'], 1)
 
     def test_station_placement(self):
         enter = 'TIC entered forge cell=00000001\n'
