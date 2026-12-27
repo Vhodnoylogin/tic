@@ -4,7 +4,9 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <type_traits>
+#include <vector>
 
 namespace
 {
@@ -12,7 +14,7 @@ using namespace tic;
 constexpr float dt = 1.0F / 90;
 constexpr float nanValue = std::numeric_limits<float>::quiet_NaN();
 static_assert(sizeof(Work) == 44 && std::is_trivially_copyable_v<Work>);
-static_assert(sizeof(Batch) == 40 && std::is_trivially_copyable_v<Batch>);
+static_assert(sizeof(Batch) == 44 && std::is_trivially_copyable_v<Batch>);
 void Check(bool pass, const char* message)
 {
     if (!pass)
@@ -180,6 +182,76 @@ void TestSwing()
     Check(!sample(0, 13) && !s.Sample(Hammer({0, 0, 1}), {{0, 0, 8}}, mesh, 0.02F), "unsupported");
 }
 
+void TestDisplacedBlows()
+{
+    // Vary lateral aim independently on each face, shift the rows along the blank,
+    // and sample the same timed motion at three presentation rates. Keep a single
+    // swing detector so this also exercises the cooldown between adjacent rows.
+    int cases = 0;
+    for (int fps : {30, 72, 120})
+    {
+        const float tick = 1.0F / fps;
+        for (float first : {-1.4F, 0.0F, 1.4F})
+        {
+            for (float second : {-1.4F, 0.0F, 1.4F})
+            {
+                for (float shift : {-1.2F, 0.0F, 1.2F})
+                {
+                    ForgeModel model;
+                    Forging forge;
+                    Swing swing;
+                    forge.work.sword = 1;
+                    for (int face = 0; face < 2; ++face)
+                    {
+                        auto hot = model.GetState();
+                        hot.temperature.fill(.79F);
+                        Check(model.SetState(hot), "could not reheat shifted stock");
+                        forge.work.reversed = face;
+                        forge.Interrupt();
+                        const Placement stock{{.8F, 2, 0}, .16F, face != 0};
+                        for (float y : {-14.0F, -14.0F, 0.0F, 0.0F, 14.0F, 14.0F})
+                        {
+                            const Vec3 point{face ? second : first, y + shift, 0};
+                            auto facePosition = stock.StationPoint(point);
+                            int hits = 0;
+                            auto mesh = StockMesh(model);
+                            for (int sample = 0; sample < int(.64F * fps); ++sample)
+                            {
+                                const float time = sample * tick;
+                                facePosition.z = std::min(16.0F, -1 + 152 * std::abs(time - .3F));
+                                forge.Advance(model, stock, -46, tick);
+                                if (const auto hit = swing.Sample(Hammer(facePosition), stock, mesh, tick))
+                                {
+                                    Check(std::abs(hit->local.x - point.x) < .001F &&
+                                              std::abs(hit->local.y - point.y) < .001F,
+                                          "unexpected contact on tilted stock");
+                                    Check(model.Strike(hit->local, hit->strength), "displaced strike missed");
+                                    Check(forge.Record(hit->local, hit->strength, model.GetState()).worked,
+                                          "displaced strike out of heat");
+                                    mesh = StockMesh(model);
+                                    ++hits;
+                                }
+                            }
+                            Check(hits == 1, "missed or repeated displaced blow");
+                        }
+                    }
+                    Check(forge.Progress() == 1 && !forge.Ready(model.GetState()), "expected incomplete shape");
+                    for (int repair = 0; repair < 10 && !forge.Ready(model.GetState()); ++repair)
+                    {
+                        const auto at = forge.Gap(model.GetState());
+                        const auto before = forge.Fit(model.GetState());
+                        Check(at && model.Strike(*at, .65F) && forge.Fit(model.GetState()) > before,
+                              "repair failed on displaced blows");
+                    }
+                    Check(forge.Ready(model.GetState()), "shifted blank did not recover");
+                    ++cases;
+                }
+            }
+        }
+    }
+    Check(cases == 81, "missing displacement samples");
+}
+
 void TestSwordGaps()
 {
     // Six local energy targets can be satisfied by repeatedly hitting the
@@ -219,6 +291,32 @@ void TestSwordGaps()
     }
     Check(forge.Progress() == 1 && model.Evaluate().averageTemperature > 0.45F, "unworked or cold sword");
     Check(forge.Fit(model.GetState()) < 55 && !forge.Ready(model.GetState()), "gaps ignored");
+    {
+        auto guide = forge;
+        auto guided = model;
+        const Placement flipped{{4, -3, 0}, 1.57F, true};
+        for (int n = 0; n < 10 && !guide.Ready(guided.GetState()); ++n)
+        {
+            const auto gap = guide.Gap(guided.GetState());
+            Check(gap && std::abs(gap->z) < .1F && std::abs(gap->y) < 17, "missing gap on the back face");
+            const auto point = flipped.StationPoint(*gap);
+            Check(std::abs(point.z - 3) < .1F && Distance(*gap, flipped.StockPoint(point)) < .001F, "misplaced guide");
+            const auto before = guide.Fit(guided.GetState());
+            Check(guided.Strike(*gap, .65F) && guide.Fit(guided.GetState()) > before, "advice damaged fit");
+        }
+        Check(guide.Ready(guided.GetState()) && !guide.Gap(guided.GetState()), "guide did not finish");
+        auto damaged = guided.GetState();
+        damaged.thickness.fill(1);
+        Check(guide.Fit(damaged) < guide.RequiredFit() && !guide.Gap(damaged), "do not deepen a trough");
+        damaged.thickness[18] = 3;
+        damaged.heightOffsets.fill(0);
+        damaged.centerX[18] = .5F;
+        guide.work.reversed = false;
+        const auto only = guide.Gap(damaged);
+        Check(only && only->z == 3 && only->x == .5F && only->y == 2.25F, "wrong isolated section");
+        guide.work.energy[2] = 0;
+        Check(!guide.Gap(damaged), "showed a gap before all zones were worked");
+    }
     for (int i = 0; i < 24; ++i)
     {
         Check(!forge.Advance(model, bath, -46, 0.05F), "gapped sword quenched");
@@ -421,9 +519,139 @@ void TestDesktopStroke(int fps)
     }
 }
 
-void TestBrew(bool distil, int fps)
+void TestFingerPoses()
+{
+    using P = FingerPose;
+    for (bool leftHanded : {false, true})
+    {
+        for (bool leftHand : {false, true})
+        {
+            const bool tool = leftHanded == leftHand;
+            Check(FingersFor(Station::None, Step::Base, false, tool) == P::Free, "unowned hand");
+            Check(FingersFor(Station::Forge, Step::Base, false, tool) == (tool ? P::Handle : P::Tongs), "grip");
+            Check(FingersFor(Station::Forge, Step::Done, true, tool) == (tool ? P::Free : P::Tongs), "quench");
+            for (const auto step : {Step::Base, Step::AddPetals, Step::AddMeal})
+            {
+                Check(FingersFor(Station::Alchemy, step, false, tool) == (tool ? P::Vessel : P::Free), "pour");
+            }
+            for (const auto step : {Step::Slice, Step::Crush, Step::Stir, Step::Scoop, Step::Decant})
+            {
+                Check(FingersFor(Station::Alchemy, step, true, tool) == (tool ? P::Handle : P::Free), "handle");
+            }
+            for (const auto step : {Step::Filter, Step::Distil, Step::Done})
+            {
+                Check(FingersFor(Station::Alchemy, step, false, tool) == P::Free, "held invisible ladle");
+            }
+        }
+    }
+}
+
+void TestPayment()
+{
+    const Recipe sword = Ingredients(Product::Sword);
+    Check(Plan(sword, {1, 1}).firstMissing == 1 && !Plan(sword, {1, 1}).Ready(), "missing one ingot");
+    Check(Plan(sword, {-1, 0}).firstMissing == 2 && Plan(sword, {2, 0}).secondMissing, "shortage");
+    Check(Plan(sword, {2, 1}).Ready() && !Plan(sword, {2, 1, 1, 1}).liquid, "wrong smith charges");
+
+    for (const auto formula : {Formula::Health, Formula::Magicka, Formula::Stamina})
+    {
+        for (const auto& bottle : FormulaFor(formula).bottles)
+        {
+            const auto recipe = Ingredients(bottle.product);
+            for (int mask = 0; mask < 16; ++mask)
+            {
+                const Supplies stock{mask & 1, (mask >> 1) & 1, (mask >> 2) & 1, (mask >> 3) & 1};
+                const auto payment = Plan(recipe, stock);
+                const bool water = formula == Formula::Health;
+                const bool wine = formula == Formula::Magicka;
+                const bool enoughBase = water || stock.liquid || (wine && stock.alternative);
+                Check(payment.Ready() == (stock.first && stock.second && enoughBase), "wrong inventory decision");
+                Check(payment.liquidMissing == !enoughBase && payment.firstMissing == 1 - stock.first &&
+                          payment.secondMissing == !stock.second,
+                      "misleading material preview");
+                const unsigned expected = water || !enoughBase ? 0 : !wine ? 0x34C5D : stock.liquid ? 0x3133C : 0xC5348;
+                Check(payment.liquid == expected, "wrong liquid or paid twice");
+            }
+        }
+    }
+}
+
+void TestLegacyBatches()
+{
+    // Actual 40-byte records from the 24 Hz brew simulation at 250e939.
+    // Independent of the current Batch layout. The second started a pour into the still.
+    constexpr std::uint32_t filtering[]{8, 0x3F800000, 0, 0x41490FDB, 0x3F535572, 0, 0x3F800001, 4, 4, 0};
+    constexpr std::uint32_t pouring[]{7, 0x3F800000, 0x3EEAAAA9, 0xC1490FDB, 0x3F535572, 0, 0, 4, 4, 1};
+    Brewing pot;
+    Check(pot.CycleFormula() && pot.RestoreRecord(1, std::as_bytes(std::span(filtering))),
+          "0.2 filter record rejected");
+    Check(pot.State().formula == Formula::Health && pot.State().step == Step::Filter &&
+              pot.State().time > 1 && pot.State().time < 1.001F && pot.Levels().receiver > .45F,
+          "wrong 0.2 filter progress");
+    for (int i = 0; i < 25; ++i)
+    {
+        pot.Update({}, 1.0F / 24);
+    }
+    Check(pot.Result() == Product::StrongHeal, "wrong 0.2 filter result");
+    Check(pot.RestoreRecord(1, std::as_bytes(std::span(pouring))) && pot.State().step == Step::Decant &&
+              pot.State().distilled && pot.State().winding == -2 * fullTurn,
+          "0.2 still record rejected");
+    const float volume = pot.State().transfer;
+    pot.Update({sieve, 1}, dt);
+    Check(volume > .45F && volume < .46F && pot.State().transfer == volume, "lost 0.2 receiver lock");
+    for (int i = 0; i < 150; ++i)
+    {
+        pot.Update({still, 1}, 1.0F / 24);
+    }
+    Check(pot.Result() == Product::StrongFortify && Ingredients(pot.Result()).formula == Formula::Health,
+          "wrong 0.2 still result");
+}
+
+void TestFormulas()
 {
     Brewing pot;
+    for (auto expected : {Formula::Magicka, Formula::Stamina, Formula::Health, Formula::Magicka})
+    {
+        Check(pot.CycleFormula() && pot.State().formula == expected, "wrong formula cycle");
+    }
+    pot.Update({{0, 0, 16}, 1}, 0.01F);
+    Check(pot.State().volume > 0 && !pot.CycleFormula(), "changed a partial pour");
+    const Batch partial = pot.State();
+    const auto bytes = std::as_bytes(std::span(&partial, 1));
+    Brewing loaded;
+    Check(loaded.RestoreRecord(1, bytes.first(40)) && loaded.State().formula == Formula::Health &&
+              loaded.State().volume == partial.volume && !loaded.CycleFormula(),
+          "v1 must resume with water");
+    Check(loaded.RestoreRecord(2, bytes) && loaded.State().formula == Formula::Magicka && !loaded.CycleFormula(),
+          "v2 partial pour");
+    for (auto version : {0, 1, 2, 3})
+    {
+        for (size_t n = 0; n <= bytes.size(); ++n)
+        {
+            if ((version == 1 && n == 40) || (version == 2 && n == bytes.size()))
+            {
+                continue;
+            }
+            Check(!loaded.RestoreRecord(version, bytes.first(n)), "unrecognised brew record");
+        }
+    }
+    auto invalid = partial;
+    invalid.formula = Formula::Count;
+    Check(!loaded.RestoreRecord(2, std::as_bytes(std::span(&invalid, 1))) &&
+              loaded.State().formula == Formula::Magicka,
+          "invalid formula changed batch");
+    Check(FormulaFor(Formula::Health).liquid == 0 && FormulaFor(Formula::Magicka).liquid == 0x3133C &&
+              FormulaFor(Formula::Magicka).alternative == 0xC5348 && FormulaFor(Formula::Stamina).liquid == 0x34C5D,
+          "unexpected liquid cost");
+}
+
+void TestBrew(bool distil, int fps, Formula formula)
+{
+    Brewing pot;
+    for (unsigned i = 0; i < static_cast<unsigned>(formula); ++i)
+    {
+        Check(pot.CycleFormula(), "could not select");
+    }
     const float tick = 1.0F / fps;
     auto hold = [&](Vec3 position, float tilt, float seconds)
     {
@@ -439,7 +667,9 @@ void TestBrew(bool distil, int fps)
         Check(pot.State().step == expected, "wrong step");
         const auto b = pot.State();
         pot = {};
-        Check(pot.Restore(b), "brew restore");
+        Check(pot.RestoreRecord(Brewing::recordVersion, std::as_bytes(std::span(&b, 1))) &&
+                  pot.State().formula == formula && !pot.CycleFormula(),
+              "brew restore and recipe lock");
     };
     hold({18, 0, 16}, 1, 3);
     hold({0, 0, 16}, 0, 3);
@@ -478,11 +708,55 @@ void TestBrew(bool distil, int fps)
     step(Step::Scoop);
     hold({0, 0, 6}, 0, 0.6F);
     step(Step::Decant);
-    hold((distil ? still : sieve) + Vec3{0, 0, 5}, 1, 1.2F);
+    Check(pot.Levels().funnel == 0 && pot.Levels().receiver == 0, "pre-filled receiver");
+    const Vec3 receiver = distil ? still : sieve;
+    hold(receiver + Vec3{0, 0, 5}, 1, 0.25F);
+    Check(Distance(pot.Target(), receiver) == 0, "pour target on wrong side");
+    const auto partial = pot.Levels();
+    Check(partial.funnel > .2F && partial.funnel <= .26F && partial.receiver == 0, "missing partial pour");
+    hold((distil ? sieve : still) + Vec3{0, 0, 5}, 1, .5F);
+    Check(pot.Levels().funnel == partial.funnel && pot.Levels().receiver == 0 && !pot.flowing,
+          "switched funnels mid-pour");
+    hold(receiver + Vec3{0, 0, 5}, 1, 1.2F);
     step(distil ? Step::Distil : Step::Filter);
-    hold({}, 0, 6);
+    float previous = 0;
+    bool sawHalf = false;
+    for (int i = 0; i < 6 * fps && pot.State().step != Step::Done; ++i)
+    {
+        const auto levels = pot.Levels();
+        Check(levels.funnel + levels.receiver == 1 && levels.receiver >= previous, "uneven collection");
+        if (distil && pot.State().time < 1)
+        {
+            Check(!levels.receiver, "condenser filled before priming");
+        }
+        sawHalf |= levels.receiver >= .49F && levels.receiver <= .52F;
+        previous = levels.receiver;
+        Brewing reloaded;
+        Check(reloaded.Restore(pot.State()) && reloaded.Levels().receiver == levels.receiver,
+              "lost collection progress");
+        pot.Update({}, tick);
+    }
+    Check(sawHalf && previous > .97F && !pot.Levels().receiver && !pot.Levels().funnel, "unbottled residue");
     step(Step::Done);
-    Check(pot.Result() == (distil ? Product::StrongFortify : Product::StrongHeal), "result");
+    const auto& f = FormulaFor(formula);
+    const auto index = distil ? 2 : 0;
+    Check(pot.Result() == f.bottles[index + 1].product, "strong result");
+    for (const float scorch : {0.0F, 0.2F, 0.201F, 1.0F})
+    {
+        auto state = pot.State();
+        state.scorch = scorch;
+        Brewing grade;
+        Check(grade.Restore(state), "quality restore");
+        const auto recipe = Ingredients(grade.Result());
+        Check(recipe.output == f.bottles[index + (scorch <= 0.2F)].output && recipe.first == f.first &&
+                  recipe.second == f.second && recipe.formula == formula && recipe.count == 1,
+              "wrong formula, grade or ingredient");
+    }
+    Brewing legacy;
+    const auto finished = pot.State();
+    Check(legacy.RestoreRecord(1, std::as_bytes(std::span(&finished, 1)).first(40)) &&
+              legacy.Result() == (distil ? Product::StrongFortify : Product::StrongHeal),
+          "v1 complete bottle");
     Batch bad = pot.State();
     bad.winding = nanValue;
     Check(!pot.Restore(bad), "brew save validation");
@@ -496,16 +770,102 @@ void TestBrew(bool distil, int fps)
     bad.time = 1;
     Check(!pot.Restore(bad), "impossible completion timer");
 }
+// Write only numeric form IDs and quantities to the independent ESM check.
+// Derive the rows through the actual completion and payment paths.
+// The input points are the script's actual player.setangle commands projected
+// onto the liquid plane. A change of view can span a single simulation tick.
+void CheckDesktopStir()
+{
+    unsigned count{};
+    Check(bool(std::cin >> count) && count > 0 && count <= 256, "missing desktop stir samples");
+    std::vector<Vec3> points(count);
+    for (auto& point : points)
+    {
+        point.z = 7.5F;
+        Check(bool(std::cin >> point.x >> point.y) && Finite(point), "invalid ladle sample");
+    }
+    for (int hz : {30, 45, 60, 72, 90, 120, 144, 165, 180})
+    {
+        Brewing pot;
+        Batch hot{};
+        hot.volume = hot.heat = 1;
+        hot.step = Step::Stir;
+        hot.slices = hot.pounds = 4;
+        Check(pot.Restore(hot), "invalid stirring fixture");
+        for (const auto& point : points)
+        {
+            // Other frames can show the same view between angle commands.
+            for (int i = 0; i < std::lround(.1F * hz) && pot.State().step == Step::Stir; ++i)
+            {
+                pot.Update({point, 0}, 1.0F / hz);
+            }
+        }
+        std::cout << hz << ' ' << (pot.State().step == Step::Scoop) << ' ' << pot.State().winding / fullTurn << '\n';
+    }
+}
+
+void WriteRecipes()
+{
+    const auto write = [](Product product)
+    {
+        const Recipe recipe = Ingredients(product);
+        const auto standard = Plan(recipe, {2, 1, 1, 0});
+        const auto alternate = Plan(recipe, {2, 1, 0, 1});
+        std::cout << recipe.output << ' ' << recipe.first << ' ' << recipe.count << ' ' << recipe.second << ' '
+                  << standard.liquid << ' ' << alternate.liquid << '\n';
+    };
+    Forging forge;
+    forge.work.quenched = 1;
+    write(forge.Result());
+    forge.work.sword = 1;
+    write(forge.Result());
+    Brewing pot;
+    Batch finished{};
+    finished.step = Step::Done;
+    finished.slices = finished.pounds = 4;
+    finished.volume = finished.heat = 1;
+    finished.winding = 2 * fullTurn;
+    for (auto formula : {Formula::Health, Formula::Magicka, Formula::Stamina})
+    {
+        finished.formula = formula;
+        for (unsigned distilled : {0u, 1u})
+        {
+            finished.distilled = distilled;
+            for (float scorch : {.21F, .2F})
+            {
+                finished.scorch = scorch;
+                Check(pot.Restore(finished), "unusable recipe fixture");
+                write(pot.Result());
+            }
+        }
+    }
+}
 } // namespace
-int main()
+int main(int argc, char** argv)
 {
     try
     {
+        if (argc == 2 && std::string_view(argv[1]) == "--recipes")
+        {
+            WriteRecipes();
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--desktop-stir")
+        {
+            CheckDesktopStir();
+            return 0;
+        }
+        Check(argc == 1, "expected no arguments, --desktop-stir or --recipes");
         TestEntry();
         TestFinish();
         TestSwing();
+        TestDisplacedBlows();
         TestSwordGaps();
         TestHandTools();
+        TestPayment();
+        TestFormulas();
+        TestLegacyBatches();
+        TestFingerPoses();
         for (int fps = 12; fps <= 180; ++fps)
         {
             TestDesktopStroke(fps);
@@ -515,7 +875,10 @@ int main()
             TestForge(variant);
             for (int fps : {24, 30, 45, 60, 72, 80, 90, 120, 144, 165})
             {
-                TestBrew(variant, fps);
+                for (auto formula : {Formula::Health, Formula::Magicka, Formula::Stamina})
+                {
+                    TestBrew(variant, fps, formula);
+                }
             }
         }
         std::cout << "Workshop simulations passed.\n";

@@ -81,22 +81,167 @@ def check_buttons(args, response, owner, held):
                     and start['frame'] < point['frame'], 'Missing matching key release')
 
 
+# Independent of the generated scenario. Group each formula by operation and
+# tier so the same form determines its required ingredients, route and title.
+RECIPES = (
+    ('health', 0x77E1C, 0x4B0BA, {0}, ('3EADD', '3EADE', '3EAF2', '3EAF4')),
+    ('magicka', 0x77E1D, 0x3AD61, {0x3133C, 0xC5348}, ('3EAE0', '3EAE1', '3EAF7', '3EAFA')),
+    ('stamina', 0x4DA73, 0x6BC0A, {0x34C5D}, ('3EAE5', '39BE8', '3EAFD', '3EB00')),
+)
+BLADES = {'Iron dagger': ('1397E', 1), 'Iron sword': ('12EB7', 2)}
+BOTTLES = {form: (index, 'Fortify' if slot >= 2 else 'Restore', 'II' if slot % 2 else 'I')
+           for index, (_, _, _, _, forms) in enumerate(RECIPES) for slot, form in enumerate(forms)}
+
+
 def check_materials(log, supplied, depleted, received):
-    products = {'Iron dagger': '1397E', 'Iron sword': '12EB7',
-                'Restore health I': '3EADD', 'Restore health II': '3EADE',
-                'Fortify health I': '3EAF2', 'Fortify health II': '3EAF4'}
-    charges = re.findall(r'TIC crafted (.+?) using ([0-9A-F]+) x(\d+) and ([0-9A-F]+)', log)
+    products = {name: form for name, (form, _) in BLADES.items()}
+    for form, (index, method, grade) in BOTTLES.items():
+        products[f'{method} {RECIPES[index][0]} {grade}'] = form
+    charges = re.findall(r'TIC crafted (.+?) using ([0-9A-F]+) x(\d+) and ([0-9A-F]+)'
+                         r'(?: liquid=([0-9A-F]{8}))?\s*$', log, re.MULTILINE)
     require(log.count('TIC crafted ') == len(charges)
             and [products.get(name) for name, *_ in charges] == received, 'Inventory and craft log disagree')
     if not charges:
         require(not depleted, 'Materials consumed without a craft')
         return
     charged = Counter()
-    for _, first, count, second in charges:
-        charged[int(first, 16)] += int(count)
-        charged[int(second, 16)] += 1
+    for name, first, count, second, liquid in charges:
+        base = int(liquid or '0', 16)
+        if name in BLADES:
+            material, units, component, permitted = 0x5ACE4, BLADES[name][1], 0x800E4, {0}
+        else:
+            index, _, _ = BOTTLES[products[name]]
+            _, material, component, permitted, _ = RECIPES[index]
+            units = 1
+        require((int(first, 16), int(count), int(second, 16)) == (material, units, component),
+                'Wrong crafting materials')
+        require(base in permitted, 'Wrong base liquid')
+        if base:
+            charged[base] += 1
+        charged[material] += units
+        charged[component] += 1
     require(dict(charged) == supplied and depleted == set(supplied),
             'Fixture quantities, logged costs and inventory observations disagree')
+
+
+def check_brewing(log, case, received):
+    """Match actions in order, including a fresh batch started after an exchange."""
+    observed = re.findall(r'TIC (selected formula=\d+|alchemy \d+ -> \d+|crafted (?:Restore|Fortify)\b'
+                          r'|loaded: hits=\d+, brewStep=\d+, formula=\d+)', log)
+    expected = []
+    for item in received:
+        if item not in BOTTLES:
+            continue
+        index, method, _ = BOTTLES[item]
+        expected.extend(f'selected formula={i}' for i in range(1, index + 1))
+        path = [*range(8), 8 if method == 'Restore' else 9, 10]
+        expected.extend(f'alchemy {a} -> {b}' for a, b in zip(path, path[1:]))
+        expected.append('crafted ' + method)
+    if case == 'vr':
+        expected.append('alchemy 0 -> 1')
+    if case in ('se-save', 'se-formula-save', 'se-workshop-save'):
+        formula = 0 if case == 'se-save' else 2
+        if formula:
+            expected.extend(('selected formula=1', 'selected formula=2'))
+        expected.extend(('alchemy 0 -> 1', f'loaded: hits=1, brewStep=1, formula={formula}'))
+    require(observed == expected, 'Unexpected recipe, brewing route, exchange or restored batch')
+
+
+def check_forging(log, case, received):
+    """Keep the quenched blade separate from any later save-game exercise."""
+    hits = []
+    completed = []
+    events = re.finditer(r'TIC (?:strike (\d+) y=-?[\d.]+ zone=(\d+)|quenched: fit=([\d.]+))', log)
+    for event in events:
+        if event[1] is not None:
+            require(int(event[1]) == len(hits) + 1, 'Missed or duplicated strike in work history')
+            hits.append(int(event[2]))
+        else:
+            require(set(hits) == set(range(6)), 'Missing zones before quenching')
+            completed.append((len(hits), float(event[3])))
+            hits = []
+    practice = case in ('se-guard', 'se-workshop-save')
+    blade = [form for form in received if form in ('1397E', '12EB7')]
+    require(len(completed) == len(blade) + int(practice), 'Quench and crafted blades disagree')
+    for (count, fit), form in zip(completed, blade or ['1397E']):
+        require((55 if form == '12EB7' else 35) <= fit <= 100, 'Quenched below the fit threshold')
+        if case in ('vr-gaps', 'vr-workshop-magicka'):
+            require(count == 16, 'Missing or duplicated VR repair contacts')
+    pending = int(case in ('vr', 'se-save', 'se-formula-save', 'se-workshop-save'))
+    total = sum(n for n, _ in completed) + len(hits)
+    require(len(hits) == pending and log.count('TIC strike ') == total
+            and log.count('TIC quenched:') == len(completed), 'Unexpected unfinished work or incomplete log')
+    return total, [fit for _, fit in completed]
+
+
+def bottle_quality(log, received):
+    quality = [float(x) for x in re.findall(r'TIC alchemy [89] -> 10 quality=([\d.]+)', log)]
+    grades = [BOTTLES[item][2] for item in received if item in BOTTLES]
+    require(len(quality) == len(grades), 'Incomplete bottle quality evidence')
+    for score, grade in zip(quality, grades):
+        # Logs round to one decimal. A displayed 80.0 can straddle the boundary.
+        require(0 <= score <= 100 and (score >= 80 if grade == 'II' else score <= 80),
+                'Observed brewing quality conflicts with the delivered tier')
+    return quality
+
+
+def check_placements(log, vr):
+    """Pair a visible station with its own entry, after the grip release has settled."""
+    rows, inside, placed = [], False, False
+    for line in log.splitlines():
+        if 'TIC entered ' in line:
+            require(not inside, 'Overlapping station entries')
+            inside, placed = True, False
+        elif 'TIC placed ' in line:
+            require(vr and inside and not placed, 'Unexpected VR placement')
+            match = re.search(r'TIC placed sneak=(true|false) playerZ=(-?\d+\.\d+) '
+                              r'headZ=(-?\d+\.\d+) stationZ=(-?\d+\.\d+)\s*$', line)
+            require(match and match[1] == 'false', 'Missing standing VR placement')
+            player, head, table = map(float, match.groups()[1:])
+            require(abs(head - table - 53) < .05, 'Unexpected drop for the default VR fixture')
+            rows.append((player, head - player, table))
+            placed = True
+        elif 'TIC exited:' in line:
+            require(inside and placed == vr, 'Unpaired exit or missing VR placement. Enable Trace')
+            inside = False
+    require(not inside, 'A station remained open')
+    # Different calibrations may give different standing heights. Keep the
+    # spread within this run, without prescribing a world-space eye height.
+    spread = {axis: round(max(values) - min(values), 2)
+              for axis, values in zip(('playerZ', 'eyeHeight', 'stationZ'), zip(*rows))}
+    return len(rows), spread
+
+
+def check_fingers(log, vr, left_handed=False):
+    """Check requested poses and releases. Only an actual frame can establish appearance."""
+    build = re.search(r'TIC VRIK tool grip available build=(\d+)', log)
+    if not build:
+        require('TIC fingers hand=' not in log, 'Finger overrides without an adapter')
+        return None
+    require(vr and int(build[1]) >= 80700, 'Unexpected VRIK API')
+    tool = 'L' if left_handed else 'R'
+    hands = {'L': 0, 'R': 0}
+    station = None
+    poses = set()
+    for line in log.splitlines():
+        if 'TIC entered ' in line:
+            require(station is None, 'Nested stations')
+            station = 'forge' if 'TIC entered forge' in line else 'alchemy'
+        if 'TIC exited:' in line:
+            require(not any(hands.values()), 'Finger override persisted past exit')
+            station = None
+        change = re.search(r'TIC fingers hand=([LR]) pose=(\d+)', line)
+        if change:
+            hand, pose = change[1], int(change[2])
+            require(station is not None and hands[hand] != pose, 'Invalid or repeated hand override')
+            if station == 'alchemy':
+                require(hand == tool and pose in (0, 1, 3), 'Wrong brewing hand')
+            else:
+                require(pose in (0, 1 if hand == tool else 2), 'Wrong forging hand')
+            hands[hand] = pose
+            poses.add((hand, pose))
+    require(station is None and not any(hands.values()) and poses, 'Missing hand restoration')
+    return {'build': int(build[1]), 'poses': sorted(poses)}
 
 
 def verify(scenario_path, report_path):
@@ -113,6 +258,11 @@ def verify(scenario_path, report_path):
     require(report['launchNoticeClosed'] is True and state['done'] is True, 'Run still open')
     require(result['scenarioResult'] == 'passed' and result['collectionComplete'] is True
             and not result['restoreErrors'] and not result['collectionErrors'], 'Incomplete run')
+    original = read(directory / 'original-saves-before.json')
+    final = read(directory / 'original-saves-final.json')
+    require(result['saveCustody']['status'] == 'unchanged' and original['runId'] == directory.name
+            and original['snapshot'] == final['snapshot'] and final['runId'] == directory.name,
+            'The original saves changed or their comparison is missing')
     answers = observations(directory / 'steps.jsonl')
     log = (directory / 'evidence/TIC.log').read_text(encoding='utf-8')
     edition = state['gameEdition']
@@ -121,16 +271,16 @@ def verify(scenario_path, report_path):
     require(('TIC ready: VR=' + str(vr).lower()) in log and 'TIC entered' in log and 'TIC exited' in log,
             'Missing station lifecycle')
     require('[error]' not in log and '[critical]' not in log, 'Check TIC.log for errors')
-    require(log.count('TIC entered ') == log.count('TIC exited:'), 'A station remained open')
-    heights = [float(eye) - float(table) for eye, table in
-               re.findall(r'TIC placed .*?headZ=(-?[\d.]+) stationZ=(-?[\d.]+)', log)]
-    if vr or heights:
-        require(vr and len(heights) == log.count('TIC entered '), 'Missing VR placement. Enable Trace for replay')
-        require(all(abs(h - 53) < 0.05 for h in heights), 'Unexpected height for the default VR fixture')
+    placements, spread = check_placements(log, vr)
+    left_handed = script['name'].endswith('vr-left')
+    if vr:
+        require(re.search(r'TIC ready: VR=true .*?leftHand=' + str(left_handed).lower() + r'\b', log),
+                'The configured tool hand does not match this scenario')
+    fingers = check_fingers(log, vr, left_handed)
 
     checks = 0
     positions, received = [], []
-    supplied, depleted = {}, set()
+    supplied, depleted, practice = {}, set(), {}
     view_origin = None
     requested_angles, reference_position, verified_aims = None, None, 0
     held, initial_angles = {}, {}
@@ -192,7 +342,7 @@ def verify(scenario_path, report_path):
             if view_origin is None:
                 view_origin = eye
             require(math.dist(view_origin, eye) < 2, 'Camera left the brewing position')
-        if action['tool'] == 'platform' and action['name'].startswith(('Supply ', 'Initial ', 'Used ', 'Result ')):
+        if action['tool'] == 'platform' and action['name'].startswith(('Supply ', 'Initial ', 'Used ', 'Result ', 'Retained ', 'Refused ', 'Practice ')):
             request = action['args']['request']
             item = request['item']
             label, form = action['name'].split()
@@ -206,36 +356,40 @@ def verify(scenario_path, report_path):
                 require(action['args']['operation'] == 'world.read', 'Expected inventory readback')
                 if label == 'Initial':
                     require(quantity == 0, 'Product already present before craft')
+                elif label in ('Retained', 'Refused', 'Practice'):
+                    require(quantity == supplied.get(int(form, 16), 0), 'Unexpected inventory change without a sale')
+                    if label == 'Practice':
+                        practice[int(form, 16)] = quantity
                 elif label == 'Used' and quantity == 0:
                     depleted.add(int(form, 16))
                 elif label == 'Result' and quantity == 1:
                     received.append(form)
 
     require(not held, 'Keys held at the end of the scenario')
-    if script['name'].endswith(('se-cycle', 'se-brew')):
+    if script['name'].endswith(('se-cycle', 'se-brew', 'se-stamina', 'se-magicka', 'se-workshop-save')):
         require(view_origin and verified_aims and len(initial_angles) == 3, 'Missing first-person aiming evidence')
-    strikes = len(re.findall(r'TIC strike \d+', log))
-    if script['name'].endswith('se-save'):
-        require('TIC loaded: hits=1, brewStep=1' in log, 'Work not restored')
+    case = script['name'].split()[-1]
+    check_brewing(log, case, received)
+    if case in ('se-save', 'se-formula-save', 'se-workshop-save'):
         require(len(positions) >= 2 and math.dist(positions[-2], positions[-1]) > 5,
                 'No movement after leaving the workshop')
+    practice_case = case in ('se-guard', 'se-workshop-save')
+    if practice_case:
+        require(practice == {0x5ACE4: 1, 0x800E4: 1, 0x1397E: 0, 0x12EB7: 0}
+                and not {'1397E', '12EB7'}.intersection(received)
+                and 'TIC exited: hits=0, brewStep=0' in log, 'Practice did not reset without charging')
+        # These inputs have already been measured after practice and must
+        # remain outside the subsequent independent potion receipt.
+        supplied = {form: count for form, count in supplied.items() if form not in practice}
     check_materials(log, supplied, depleted, received)
-    if {'1397E', '12EB7'}.intersection(received) or script['name'].endswith('se-guard'):
-        zones = {int(z) for z in re.findall(r'TIC strike .*?zone=(\d+)', log)}
-        require(zones == set(range(6)) and 'TIC quenched:' in log, 'Incomplete blade')
-    if script['name'].endswith('se-guard'):
-        require(not received and 'TIC exited: hits=0, brewStep=0' in log, 'Practice did not reset the blade')
-    if received:
-        for item in set(received).intersection({'3EADD', '3EADE', '3EAF2', '3EAF4'}):
-            route = 8 if item in ('3EADD', '3EADE') else 9
-            path = [*range(8), route, 10]
-            actual = [(int(a), int(b)) for a, b in re.findall(r'TIC alchemy (\d+) -> (\d+)', log)]
-            require(actual == list(zip(path, path[1:])), 'Wrong brewing route')
+    strikes, fits = check_forging(log, case, received)
+    quality = bottle_quality(log, received)
     require(checks > 0, 'No assertions')
     return {'run': directory.name, 'case': script['name'], 'steps': len(script['steps']),
-            'assertions': checks, 'strikes': strikes, 'received': received, 'vrPlacements': len(heights),
-            'verifiedAims': verified_aims, 'maxActorDrift': max_drift if reference_position else None,
-            'sampledAttackStates': sorted(attack_states)}
+            'assertions': checks, 'strikes': strikes, 'received': received, 'vrPlacements': placements,
+            'vrHeightSpread': spread,
+            'quenchFit': fits, 'bottleQuality': quality, 'verifiedAims': verified_aims, 'maxActorDrift': max_drift if reference_position else None,
+            'sampledAttackStates': sorted(attack_states), 'vrik': fingers}
 
 
 if __name__ == '__main__':

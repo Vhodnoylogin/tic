@@ -1,6 +1,7 @@
 #pragma once
 #include "tic/ForgeModel.h"
 #include <optional>
+#include <span>
 
 namespace tic
 {
@@ -18,14 +19,57 @@ enum class Product
     Heal,
     StrongHeal,
     Fortify,
-    StrongFortify
+    StrongFortify,
+    RestoreMagicka,
+    StrongRestoreMagicka,
+    FortifyMagicka,
+    StrongFortifyMagicka,
+    RestoreStamina,
+    StrongRestoreStamina,
+    FortifyStamina,
+    StrongFortifyStamina
 };
+
+enum class Formula : std::uint32_t
+{
+    Health,
+    Magicka,
+    Stamina,
+    Count
+};
+struct Potion
+{
+    Product product;
+    std::uint32_t output;
+    const char* name;
+};
+struct FormulaData
+{
+    std::uint32_t first, second, liquid, alternative;
+    const char* prefix;
+    std::array<Potion, 4> bottles; // filter I/II, still I/II
+};
+const FormulaData& FormulaFor(Formula formula);
 struct Recipe
 {
     std::uint32_t first, count, second, output;
     const char* name;
+    Formula formula{Formula::Count}; // weapons have no liquid
 };
 Recipe Ingredients(Product product);
+
+struct Supplies
+{
+    int first{}, second{}, liquid{}, alternative{};
+};
+struct Payment
+{
+    std::uint32_t liquid{}; // exact form to charge, zero when none is available or needed
+    int firstMissing{};
+    bool secondMissing{}, liquidMissing{};
+    bool Ready() const { return firstMissing == 0 && !secondMissing && !liquidMissing; }
+};
+Payment Plan(const Recipe& recipe, Supplies available);
 
 // All coordinates are in unscaled station space, Z up and +Y away from player.
 Vec3 operator+(Vec3 a, Vec3 b);
@@ -134,7 +178,9 @@ class Forging
     bool Advance(ForgeModel& model, const Placement& pose, float fireX, float dt);
     float Progress() const;
     float Zone(int zone) const;
+    int RequiredFit() const { return work.sword ? 55 : 35; }
     float Fit(const ForgeState& state) const;
+    std::optional<Vec3> Gap(const ForgeState& state) const;
     bool Ready(const ForgeState& state) const;
     Product Result() const;
     float immersion{}, interval{10};
@@ -171,7 +217,18 @@ struct Batch
     Step step{};
     float volume{}, transfer{}, winding{}, heat{}, scorch{}, time{};
     std::uint32_t slices{}, pounds{}, distilled{};
+    Formula formula{}; // appended in brew record v2, v1 always used water
 };
+enum class FingerPose
+{
+    Free,
+    Handle,
+    Tongs,
+    Vessel
+};
+// Physical hands. Tool and support roles swap in left-handed mode.
+FingerPose FingersFor(Station station, Step step, bool finishedBlade, bool toolHand);
+
 struct Utensil
 {
     Vec3 tip{};   // spout, cutting edge, grinding end or spoon bowl
@@ -181,14 +238,27 @@ Utensil WorkingTip(Step step, const Hand& hand);
 float StrokeOffset(float previousSeconds, float currentSeconds);
 inline constexpr Vec3 board{-24, -9, 2}, mortar{24, -9, 3}, sieve{-24, 13, 16}, still{24, 13, 16};
 inline constexpr float fullTurn = 6.283185307F;
+constexpr float CollectionTime(bool distilled)
+{
+    return distilled ? 5.5F : 2.0F;
+}
+// Fractions of one ladleful, derived from the saved batch, not a second timer.
+struct Collection
+{
+    float funnel{}, receiver{};
+};
 class Brewing
 {
   public:
     const Batch& State() const { return batch_; }
+    static constexpr std::uint32_t recordVersion = 2;
     bool Restore(const Batch& data);
+    bool RestoreRecord(std::uint32_t version, std::span<const std::byte> bytes);
+    bool CycleFormula();
     void Interrupt();
     Cue Update(Utensil tool, float dt);
     float LiquidZ() const;
+    Collection Levels() const;
     float Quality() const;
     Product Result() const;
     Vec3 Target() const;

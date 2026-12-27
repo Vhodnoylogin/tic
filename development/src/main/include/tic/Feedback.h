@@ -9,11 +9,13 @@ struct Labels
     bool russian{};
     const char* Pick(const char* en, const char* ru) const { return russian ? ru : en; }
     const char* Name(Product product) const;
-    std::string BrewHint(const Brewing& brewing, bool headset) const;
+    std::string Materials(Product product, const std::optional<Payment>& payment) const;
+    std::string BrewHint(const Brewing& brewing, bool headset, const std::optional<Payment>& payment = {}) const;
     std::string ForgeHint(const Forging& forging, const ForgeModel& model, const Placement& pose, float fireX,
                           bool headset, bool leftHanded) const;
-    std::string ResultHint(Product product, bool headset) const;
+    std::string ResultHint(Product product, bool headset, const std::optional<Payment>& payment = {}) const;
 };
 
+std::optional<Payment> CheckSupplies(Product product);
 bool Exchange(Product product);
 } // namespace tic

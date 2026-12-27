@@ -27,7 +27,7 @@ def check(path):
     query.argtypes = [ct.POINTER(Interface), ct.POINTER(Info)]
     query.restype = ct.c_bool
     data = Version.in_dll(library, 'SKSEPlugin_Version')
-    assert data.name == b'TIC' and data.version == 0x00020000 and data.schema == 1
+    assert data.name == b'TIC' and data.version == 0x00030000 and data.schema == 1
     games = (0x01070680, 0x010400f0)
     assert list(data.games) == [*games] + [0] * 14
     info = Info()

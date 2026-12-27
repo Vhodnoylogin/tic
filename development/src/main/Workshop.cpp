@@ -4,27 +4,93 @@
 
 namespace tic
 {
+namespace
+{
+// Skyrim.esm. Each pair shares both effects. Only ordinary Wine has two
+// interchangeable base records. Water comes from the workshop itself.
+constexpr std::array<FormulaData, static_cast<size_t>(Formula::Count)> formulas{{
+    {0x77E1C, 0x4B0BA, 0, 0, "",
+     {{{Product::Heal, 0x3EADD, "Restore health I"},
+       {Product::StrongHeal, 0x3EADE, "Restore health II"},
+       {Product::Fortify, 0x3EAF2, "Fortify health I"},
+       {Product::StrongFortify, 0x3EAF4, "Fortify health II"}}}},
+    {0x77E1D, 0x3AD61, 0x3133C, 0xC5348, "magicka_",
+     {{{Product::RestoreMagicka, 0x3EAE0, "Restore magicka I"},
+       {Product::StrongRestoreMagicka, 0x3EAE1, "Restore magicka II"},
+       {Product::FortifyMagicka, 0x3EAF7, "Fortify magicka I"},
+       {Product::StrongFortifyMagicka, 0x3EAFA, "Fortify magicka II"}}}},
+    {0x4DA73, 0x6BC0A, 0x34C5D, 0, "stamina_",
+     {{{Product::RestoreStamina, 0x3EAE5, "Restore stamina I"},
+       {Product::StrongRestoreStamina, 0x39BE8, "Restore stamina II"},
+       {Product::FortifyStamina, 0x3EAFD, "Fortify stamina I"},
+       {Product::StrongFortifyStamina, 0x3EB00, "Fortify stamina II"}}}},
+}};
+} // namespace
+
+const FormulaData& FormulaFor(Formula formula)
+{
+    return formulas.at(static_cast<size_t>(formula));
+}
+
 Recipe Ingredients(Product product)
 {
-    // Skyrim.esm: iron + strips, or blue mountain flower + wheat.
-    switch (product)
+    if (product == Product::Dagger)
     {
-    case Product::Dagger:
         return {0x5ACE4, 1, 0x800E4, 0x1397E, "Iron dagger"};
-    case Product::Sword:
-        return {0x5ACE4, 2, 0x800E4, 0x12EB7, "Iron sword"};
-    case Product::Heal:
-        return {0x77E1C, 1, 0x4B0BA, 0x3EADD, "Restore health I"};
-    case Product::StrongHeal:
-        return {0x77E1C, 1, 0x4B0BA, 0x3EADE, "Restore health II"};
-    case Product::Fortify:
-        return {0x77E1C, 1, 0x4B0BA, 0x3EAF2, "Fortify health I"};
-    case Product::StrongFortify:
-        return {0x77E1C, 1, 0x4B0BA, 0x3EAF4, "Fortify health II"};
-    default:
-        return {};
     }
+    if (product == Product::Sword)
+    {
+        return {0x5ACE4, 2, 0x800E4, 0x12EB7, "Iron sword"};
+    }
+    for (size_t i = 0; i < formulas.size(); ++i)
+    {
+        const auto& f = formulas[i];
+        for (const auto& bottle : f.bottles)
+        {
+            if (bottle.product == product)
+            {
+                return {f.first, 1, f.second, bottle.output, bottle.name, static_cast<Formula>(i)};
+            }
+        }
+    }
+    return {};
 }
+
+Payment Plan(const Recipe& recipe, Supplies available)
+{
+    Payment payment{};
+    payment.firstMissing = std::max(0, static_cast<int>(recipe.count) - std::max(0, available.first));
+    payment.secondMissing = available.second < 1;
+    if (recipe.formula != Formula::Count)
+    {
+        const auto& f = FormulaFor(recipe.formula);
+        if (f.liquid)
+        {
+            payment.liquid = available.liquid > 0 ? f.liquid : available.alternative > 0 ? f.alternative : 0;
+            payment.liquidMissing = !payment.liquid;
+        }
+    }
+    return payment;
+}
+
+FingerPose FingersFor(Station station, Step step, bool finishedBlade, bool toolHand)
+{
+    if (station == Station::Forge)
+    {
+        if (!toolHand)
+        {
+            return FingerPose::Tongs;
+        }
+        return finishedBlade ? FingerPose::Free : FingerPose::Handle;
+    }
+    if (station != Station::Alchemy || !toolHand || step >= Step::Filter)
+    {
+        return FingerPose::Free;
+    }
+    return step == Step::Base || step == Step::AddPetals || step == Step::AddMeal ? FingerPose::Vessel
+                                                                                 : FingerPose::Handle;
+}
+
 Vec3 operator+(Vec3 a, Vec3 b)
 {
     return {a.x + b.x, a.y + b.y, a.z + b.z};
@@ -430,6 +496,20 @@ float Forging::Progress() const
     }
     return total / 6;
 }
+namespace
+{
+struct Reduction
+{
+    float depth, target;
+};
+Reduction Measure(const ForgeState& state, int i, bool sword)
+{
+    const auto first = state.heightOffsets.begin() + i * kWidthSamples;
+    const float depth = 3 - state.thickness[i] - *std::min_element(first, first + kWidthSamples);
+    return {depth, (sword ? 0.13F : 0.08F) * (0.75F + float(i) / 64)};
+}
+} // namespace
+
 float Forging::Fit(const ForgeState& state) const
 {
     // The sword needs a longer worked area. Score each section by its actual
@@ -438,16 +518,43 @@ float Forging::Fit(const ForgeState& state) const
     const int begin = work.sword ? 1 : 6;
     for (int i = begin; i <= 31; ++i)
     {
-        const auto first = state.heightOffsets.begin() + i * kWidthSamples;
-        const float depth = 3 - state.thickness[i] - *std::min_element(first, first + kWidthSamples);
-        const float target = (work.sword ? 0.13F : 0.08F) * (0.75F + float(i) / 64);
+        const auto [depth, target] = Measure(state, i, work.sword != 0);
         sum += std::clamp(depth / target, 0.0F, 1.0F) * std::clamp((1.8F - depth) / 0.8F, 0.0F, 1.0F);
     }
     return 100 * sum / (32 - begin);
 }
+std::optional<Vec3> Forging::Gap(const ForgeState& state) const
+{
+    if (work.quenched || Progress() < 1 || Fit(state) >= RequiredFit())
+    {
+        return {};
+    }
+    // Aim inside the largest continuous gap. A deep trough also loses Fit,
+    // but hitting it again could only make that penalty worse.
+    int length = 0, best = 0, centre = 0;
+    for (int i = work.sword ? 1 : 6; i <= 31; ++i)
+    {
+        const auto [depth, target] = Measure(state, i, work.sword != 0);
+        length = depth < target ? length + 1 : 0;
+        if (length > best)
+        {
+            best = length;
+            centre = i - length / 2;
+        }
+    }
+    if (!best)
+    {
+        return {};
+    }
+    const float top = state.thickness[centre] + state.heightOffsets[centre * kWidthSamples + kWidthSamples / 2];
+    const float y = kBilletLength * (float(centre) / (kSectionCount - 1) - .5F);
+    const float shift = (3 - top) * .5F; // StockMesh distributes the reduction over both faces.
+    return Vec3{state.centerX[centre], y, work.reversed ? shift : top + shift};
+}
+
 bool Forging::Ready(const ForgeState& state) const
 {
-    return Progress() >= 1 && Fit(state) >= (work.sword ? 55 : 35);
+    return Progress() >= 1 && Fit(state) >= RequiredFit();
 }
 bool Forging::Advance(ForgeModel& model, const Placement& pose, float fireX, float dt)
 {

@@ -230,6 +230,7 @@ def convert_dynamic(path: Path):
 
 def make_shape(pynifly, nifdefs, constants, nif, name, geometry, texture,
                *, dynamic=False, emissive=(0.16, 0.125, 0.09), emit_mult=1.0, gloss=30.0):
+    from workshop_materials import LIQUIDS
     vertices, normals, tris = geometry
     props = nifdefs.BSTriShapeBuf()
     props.flags = 14
@@ -240,6 +241,8 @@ def make_shape(pynifly, nifdefs, constants, nif, name, geometry, texture,
         x, y, z = v
         scale = 26 if texture in ("metal", "wood", "stone", "iron") else 20
         if abs(n[2]) >= max(abs(n[0]), abs(n[1])):
+            if texture in LIQUIDS:
+                return .5 + x/22, .5 + y/22
             return x/scale, y/scale
         return (y/scale, z/scale) if abs(n[0]) > abs(n[1]) else (x/scale, z/scale)
     uvs = [uv(v, n) for v, n in zip(vertices, normals, strict=True)]
@@ -253,7 +256,7 @@ def make_shape(pynifly, nifdefs, constants, nif, name, geometry, texture,
     shader.Shader_Flags_2 = int(constants.ShaderFlags2.ZBUFFER_WRITE)
     shader.Glossiness = gloss
     shader.Spec_Color = (0.7, 0.7, 0.7)
-    shader.Spec_Str = 0.8 if texture in ("metal", "brass", "water", "elixir") else 0.18
+    shader.Spec_Str = 0.8 if texture in LIQUIDS or texture in ("metal", "brass") else 0.18
     # A weak warm fill around the coals keeps handles and ingredients
     # legible in dark cells without introducing a new game light.
     shader.Emissive_Color = (*emissive, 1.0)
@@ -261,7 +264,7 @@ def make_shape(pynifly, nifdefs, constants, nif, name, geometry, texture,
     shader.Alpha = 1.0
     shape.shader.properties = shader
     shape.set_texture("Diffuse", "textures\\TIC\\" + texture + ".dds")
-    normal = texture if texture in ("metal", "wood", "coal", "stone") else "flat"
+    normal = "water" if texture in LIQUIDS else texture if texture in ("metal", "wood", "coal", "stone") else "flat"
     shape.set_texture("Normal", "textures\\TIC\\" + normal + "_n.dds")
     return shape
 

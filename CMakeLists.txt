@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(TIC VERSION 0.2.0 LANGUAGES CXX)
+project(TIC VERSION 0.3.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
@@ -20,6 +20,11 @@ add_test(NAME forge-model COMMAND tic-model-tests)
 add_executable(tic-workshop-tests development/src/test/WorkshopTests.cpp)
 target_link_libraries(tic-workshop-tests PRIVATE tic-model)
 add_test(NAME workshop COMMAND tic-workshop-tests)
+add_executable(tic-inventory-tests development/src/test/InventoryTests.cpp development/src/main/Feedback.cpp)
+target_include_directories(tic-inventory-tests PRIVATE development/src/test/inventory)
+target_compile_definitions(tic-inventory-tests PRIVATE TIC_INVENTORY_FIXTURE)
+target_link_libraries(tic-inventory-tests PRIVATE tic-model)
+add_test(NAME inventory COMMAND tic-inventory-tests)
 add_executable(tic-billet-tests development/src/test/BilletTemplateTests.cpp)
 target_link_libraries(tic-billet-tests PRIVATE tic-model)
 set(TIC_VR_BILLET "${CMAKE_CURRENT_SOURCE_DIR}/target/assets/Data/meshes/TIC/billetvr.nif" CACHE FILEPATH "Generated VR template")
@@ -66,12 +71,27 @@ if(TIC_BUILD_PLUGIN)
   target_compile_definitions(TIC PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(TIC PRIVATE /bigobj /utf-8 /W4)
   target_precompile_headers(TIC PRIVATE <RE/Skyrim.h> <SKSE/SKSE.h>)
+
+  # Optional SE visual diagnostic. Excluded from normal builds and the archive.
+  add_library(TICFrameProbe SHARED EXCLUDE_FROM_ALL development/src/test/FrameProbe.cpp)
+  target_link_libraries(TICFrameProbe PRIVATE CommonLibSSE::CommonLibSSE)
+  target_compile_options(TICFrameProbe PRIVATE /bigobj /utf-8)
+  target_compile_definitions(TICFrameProbe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
+    "TIC_FRAME_OUTPUT=L\"${CMAKE_CURRENT_SOURCE_DIR}/target/test-frames\"")
 endif()
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+  add_executable(tic-virtual-hands development/src/test/VirtualHands.cpp)
+  target_link_libraries(tic-virtual-hands PRIVATE tic-model)
+  add_test(NAME virtual-hands COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/development/src/test/CheckVirtualHands.py" "$<TARGET_FILE:tic-virtual-hands>")
   add_test(NAME playback COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/development/src/test/PlaybackTests.py")
+  add_test(NAME desktop-stir COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/development/src/test/CheckDesktopStir.py" "$<TARGET_FILE:tic-workshop-tests>")
+  add_test(NAME recipe-data COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/development/src/test/CheckGameData.py" --model "$<TARGET_FILE:tic-workshop-tests>")
   if(TIC_BUILD_PLUGIN)
     add_test(NAME skse-query COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/development/src/test/CheckPlugin.py" "$<TARGET_FILE:TIC>")

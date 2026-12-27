@@ -3,9 +3,10 @@
 [Русский](README.ru.md) · [Player guide](development/src/main/README.md) · [Testing](development/docs/testing/README.md)
 
 Shape a hot billet with tongs and a hammer, or brew a potion by hand in Skyrim.
-TIC **0.2.0 alpha** is in development for Skyrim SE 1.7.104.0 and Skyrim VR 1.4.15.0.
-Both editions use one SKSE plugin. The workshop has two forging targets and one
-herbal recipe with a choice between straining and distilling.
+TIC **0.3.0 alpha** is in development for Skyrim SE 1.7.104.0 and Skyrim VR 1.4.15.0.
+Both editions use one SKSE plugin. Forge an iron dagger or sword.
+Brew potions of health, magicka or stamina using water, wine or mead.
+Straining restores the chosen attribute. Distilling increases its maximum.
 
 The original TIC source and assets are **free and open source** under the
 [MIT License](LICENSE). Keep the copyright notice and license with copies.
@@ -49,7 +50,7 @@ ctest --test-dir target/model -C Release --output-on-failure
 For the DLL, follow the [engineering guide](development/docs/engineering.md)
 and [asset build](development/docs/ASSETS.md). After both builds, run
 `python -B development/tools/package.py`. The default output is
-`target/release/TIC-0.2.0-alpha-SE-VR.zip`. The [test guide](development/docs/testing/README.md)
+`target/release/TIC-0.3.0-alpha-SE-VR.zip`. The [test guide](development/docs/testing/README.md)
 separates offline verification from in-game checks with a virtual headset.
 
 [Repository](https://github.com/Vhodnoylogin/tic) · Developed with [OpenAI Codex](https://github.com/openai/codex).

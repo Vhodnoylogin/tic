@@ -5,8 +5,41 @@
 
 namespace tic
 {
+namespace
+{
+struct FormulaText
+{
+    const char *stat, *base, *cut, *pieces, *whole, *ground, *first;
+};
+FormulaText Words(Formula f, bool russian)
+{
+    switch (f)
+    {
+    case Formula::Magicka:
+        return russian ? FormulaText{"Магия", "Вино", "Красный горноцвет", "Красные лепестки", "Вересковое сердце",
+                                     "Толчёное сердце", "Красный горноцвет"}
+                       : FormulaText{"Magicka", "Wine", "Red flowers", "Red petals", "Briar heart",
+                                     "Crushed heart", "Red mountain flower"};
+    case Formula::Stamina:
+        return russian ? FormulaText{"Запас сил", "Нордский мёд", "Торакс светлячка", "Кусочки торакса", "Большие рога",
+                                     "Роговой порошок", "Торакс светлячка"}
+                       : FormulaText{"Stamina", "Nord mead", "Torchbug thorax", "Thorax pieces", "Large antlers",
+                                     "Antler powder", "Torchbug thorax"};
+    default:
+        return russian ? FormulaText{"Здоровье", "Вода", "Синий горноцвет", "Лепестки", "Пшеница",
+                                     "Толчёная пшеница", "Синий горноцвет"}
+                       : FormulaText{"Health", "Water", "Blue flowers", "Cut petals", "Wheat",
+                                     "Ground wheat", "Blue mountain flower"};
+    }
+}
+} // namespace
+
 const char* Labels::Name(Product product) const
 {
+    if (product == Product::None)
+    {
+        return "";
+    }
     if (!russian)
     {
         return Ingredients(product).name;
@@ -25,14 +58,69 @@ const char* Labels::Name(Product product) const
         return "Повышение здоровья I";
     case Product::StrongFortify:
         return "Повышение здоровья II";
+    case Product::RestoreMagicka:
+        return "Восстановление магии I";
+    case Product::StrongRestoreMagicka:
+        return "Восстановление магии II";
+    case Product::FortifyMagicka:
+        return "Повышение магии I";
+    case Product::StrongFortifyMagicka:
+        return "Повышение магии II";
+    case Product::RestoreStamina:
+        return "Восстановление запаса сил I";
+    case Product::StrongRestoreStamina:
+        return "Восстановление запаса сил II";
+    case Product::FortifyStamina:
+        return "Повышение запаса сил I";
+    case Product::StrongFortifyStamina:
+        return "Повышение запаса сил II";
     default:
         return "";
     }
 }
 
-std::string Labels::BrewHint(const Brewing& pot, bool vr) const
+std::string Labels::Materials(Product product, const std::optional<Payment>& payment) const
+{
+    const Recipe recipe = Ingredients(product);
+    if (!recipe.output)
+    {
+        return {};
+    }
+    const bool weapon = recipe.formula == Formula::Count;
+    const auto words = Words(recipe.formula, russian);
+    const bool missing = payment && !payment->Ready();
+    std::string supplies;
+    const auto add = [&](const char* name, int count)
+    {
+        if (count <= 0)
+        {
+            return;
+        }
+        if (!supplies.empty())
+        {
+            supplies += " + ";
+        }
+        if (count > 1 || (missing && weapon))
+        {
+            supplies += std::format("{} x ", count);
+        }
+        supplies += name;
+    };
+    if (!weapon && (missing ? payment->liquidMissing : FormulaFor(recipe.formula).liquid != 0))
+    {
+        add(words.base, 1);
+    }
+    add(weapon ? Pick("Iron ingot", "Железный слиток") : words.first,
+        missing ? payment->firstMissing : static_cast<int>(recipe.count));
+    add(weapon ? Pick("Leather strips", "Полоска кожи") : words.whole,
+        missing ? int(payment->secondMissing) : 1);
+    return missing ? std::format("{} {}", Pick("Need", "Нужно |"), supplies) : supplies;
+}
+
+std::string Labels::BrewHint(const Brewing& pot, bool vr, const std::optional<Payment>& payment) const
 {
     const auto& b = pot.State();
+    const auto words = Words(b.formula, russian);
     std::string text;
     const auto pour = vr ? Pick("Tilt over pot", "Наклоните над котлом")
                          : Pick("Aim over pot + hold Attack", "Цельтесь в котёл и держите атаку");
@@ -41,33 +129,49 @@ std::string Labels::BrewHint(const Brewing& pot, bool vr) const
     switch (b.step)
     {
     case Step::Base:
-        text = pouring(Pick("Water", "Вода"), b.volume);
+        text = pouring(words.base, b.volume);
+        if (b.volume == 0)
+        {
+            const auto change = vr ? Pick("Upright jug + tool trigger to cycle", "Кувшин вертикально + курок для выбора")
+                                   : Pick("Use to change recipe", "Выбор рецепта — Использовать");
+            const auto item = FormulaFor(b.formula).bottles.front().product;
+            text += std::format("<br>{}<br>{}", Materials(item, payment), change);
+        }
         break;
     case Step::Slice:
-        text = std::format("{} | {} | {}/4", Pick("Blue flowers", "Синий горноцвет"),
+        text = std::format("{} | {} | {}/4", words.cut,
                            vr ? Pick("Lift knife and chop at ring", "Поднимите нож и режьте у метки")
                               : Pick("Aim at ring and tap Attack", "Цельтесь в метку и нажмите атаку"),
                            b.slices);
         break;
     case Step::AddPetals:
-        text = pouring(Pick("Cut petals", "Лепестки"), b.transfer);
+        text = pouring(words.pieces, b.transfer);
         break;
     case Step::Crush:
-        text = std::format("{} | {} | {}/4", Pick("Wheat", "Пшеница"),
-                           vr ? Pick("Raise pestle and pound", "Поднимите пестик и толките зерно")
+        text = std::format("{} | {} | {}/4", words.whole,
+                           vr ? Pick("Raise pestle and pound", "Поднимите пестик и толките")
                               : Pick("Aim at mortar and tap Attack", "Цельтесь в ступку и нажмите атаку"),
                            b.pounds);
         break;
     case Step::AddMeal:
-        text = pouring(Pick("Ground wheat", "Толчёная пшеница"), b.transfer);
+        text = pouring(words.ground, b.transfer);
         break;
     case Step::Stir:
-        text = std::format("{} | {:.1f}/2 {} | {} {:.0f}%<br>{}",
+    {
+        const auto advice = b.heat >= 1 ? Pick("Boiling lowers quality. Keep one direction.",
+                                               "Кипение снижает качество. Мешайте в одну сторону.")
+                            : b.heat >= .5F ? Pick("Hot enough. Finish both turns in one direction.",
+                                                   "Нагрев достаточный. Закончите два круга в одну сторону.")
+                            : Pick("Keep one direction. Simmer to 50%.", "Не меняйте направление. Прогрейте до 50%.");
+        // Rounded values can otherwise advertise two turns or 50% before
+        // those conditions have actually been reached.
+        const float turns = std::floor(10 * std::abs(b.winding) / fullTurn) * .1F;
+        text = std::format("{} | {:.1f}/2 {} | {} {}%<br>{}",
                            vr ? Pick("Circle inside liquid", "Ведите ложку по кругу")
                               : Pick("Hold Attack and circle in pot", "Держите атаку и ведите по кругу"),
-                           std::abs(b.winding) / fullTurn, Pick("turns", "круга"), Pick("Heat", "Нагрев"), b.heat * 100,
-                           Pick("Keep one direction. Simmer to 50%.", "Не меняйте направление. Прогрейте до 50%."));
+                           turns, Pick("turns", "круга"), Pick("Heat", "Нагрев"), int(b.heat * 100), advice);
         break;
+    }
     case Step::Scoop:
         text = vr ? Pick("Dip ladle upright into potion", "Опустите черпак в зелье вертикально")
                   : Pick("Aim into pot and hold Attack to fill ladle", "Зачерпните зелье, удерживая атаку");
@@ -76,8 +180,8 @@ std::string Labels::BrewHint(const Brewing& pot, bool vr) const
     {
         const auto where = b.transfer > 0 ? (b.distilled ? Pick("Finish on the right", "Закончите справа")
                                                          : Pick("Finish on the left", "Закончите слева"))
-                                          : Pick("Left filter for healing | Right still for fortification",
-                                                 "Слева фильтр для лечения | Справа перегонка для повышения здоровья");
+                                          : Pick("Left filter to restore | Right still to fortify",
+                                                 "Слева фильтр для восстановления | Справа перегонка для повышения");
         text = std::format("{} | {:.0f}%<br>{}",
                            vr ? Pick("Tip ladle into a funnel", "Наклоните черпак над воронкой")
                               : Pick("Aim at funnel and hold Attack", "Цельтесь в воронку и держите атаку"),
@@ -85,17 +189,17 @@ std::string Labels::BrewHint(const Brewing& pot, bool vr) const
         break;
     }
     case Step::Filter:
-        text = std::format("{} | {:.0f}%", Pick("Straining", "Процеживание"), b.time * 50);
+        text = std::format("{} | {:.0f}%", Pick("Straining", "Процеживание"), 100 * b.time / CollectionTime(false));
         break;
     case Step::Distil:
-        text = std::format("{} | {:.0f}%", Pick("Distilling", "Перегонка"), 100 * b.time / 5.5F);
+        text = std::format("{} | {:.0f}%", Pick("Distilling", "Перегонка"), 100 * b.time / CollectionTime(true));
         break;
     case Step::Done:
         text = Pick("Bottled", "Зелье готово");
         break;
     }
-    return std::format("<b>{}</b> | {} {:.0f}<br>{}", Pick("Apothecary", "Алхимия"), Pick("Quality", "Качество"),
-                       pot.Quality(), text);
+    return std::format("<b>{}</b> | {} | {} {}<br>{}", Pick("Apothecary", "Алхимия"), words.stat,
+                       Pick("Quality", "Качество"), int(pot.Quality()), text);
 }
 
 std::string Labels::ForgeHint(const Forging& forge, const ForgeModel& model, const Placement& pose, float fireX,
@@ -145,7 +249,17 @@ std::string Labels::ForgeHint(const Forging& forge, const ForgeModel& model, con
     }
     else if (forge.Progress() == 1)
     {
-        hint = Pick("Work the untouched sections", "Прокуйте пропущенные участки");
+        const auto gap = forge.Gap(model.GetState());
+        if (!gap)
+        {
+            hint = Pick("Too thin. Start a new blank", "Слишком тонкая заготовка. Начните заново");
+        }
+        else
+        {
+            hint = OnAnvil(pose.StationPoint(*gap))
+                       ? Pick("Strike between blue marks", "Бейте между синими метками")
+                       : Pick("Slide blue marks onto the anvil", "Сместите синие метки на наковальню");
+        }
     }
     else if (forge.Zone(zone) + forge.Zone(zone + 1) + forge.Zone(zone + 2) >= 3)
     {
@@ -166,7 +280,7 @@ std::string Labels::ForgeHint(const Forging& forge, const ForgeModel& model, con
     auto title = std::format("<b>{}</b> | {} {:.0f}% | {} {:.0f} | {} {:.0f}/{}<br>",
                              Name(w.sword ? Product::Sword : Product::Dagger), Pick("Heat", "Нагрев"), heat * 100,
                              Pick("Quality", "Качество"), result.quality, Pick("Fit", "Форма"),
-                             forge.Fit(model.GetState()), w.sword ? 55 : 35);
+                             forge.Fit(model.GetState()), forge.RequiredFit());
     if (w.quenched)
     {
         return title + hint;
@@ -178,13 +292,9 @@ std::string Labels::ForgeHint(const Forging& forge, const ForgeModel& model, con
                                w.hotHits, hint, controls);
 }
 
-std::string Labels::ResultHint(Product product, bool vr) const
+std::string Labels::ResultHint(Product product, bool vr, const std::optional<Payment>& payment) const
 {
-    const auto recipe = Ingredients(product);
-    const auto cost = recipe.first == 0x5ACE4
-                          ? std::format("{} x {} + {}", recipe.count, Pick("iron ingot", "железный слиток"),
-                                        Pick("leather strips", "полоска кожи"))
-                          : Pick("blue mountain flower + wheat", "синий горноцвет + пшеница");
+    const auto cost = Materials(product, payment);
     const auto actions =
         vr ? Pick("Hold tool trigger 1s to take | Other trigger to discard",
                   "Держите курок инструмента 1 с, чтобы забрать | Другой курок для отмены")

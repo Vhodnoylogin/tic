@@ -7,7 +7,7 @@ import struct
 from zipfile import ZipFile
 
 
-def verify(archive, assets_json, dll, staged=()):
+def verify(archive, assets_json, dll, staged=(), left_handed=False):
     if not __debug__:
         raise RuntimeError('Run without -O so package checks are enabled')
     root = Path(__file__).resolve().parents[3]
@@ -40,11 +40,28 @@ def verify(archive, assets_json, dll, staged=()):
         assert 'meshes/TIC/billet.nif' in names and 'textures/TIC/flat_n.dds' in names
         for name, digest in assets['files'].items():
             assert manifest['files'][name] == digest
-        required = set('anvil billet billetvr forge tongs hammer trough spark guide apothecary water infusion '
+        required = set('anvil billet billetvr forge tongs hammer trough spark guide gap apothecary water infusion '
                        'ripple bubble stream leaves grain draught vial petals wheat flour flower0 flower1 flower2 flower3 jug knife herb '
                        'pestle mash ladle full'.split())
+        for prefix in ('magicka_', 'stamina_'):
+            required.update(prefix + slot for slot in (
+                'base infusion stream draught bubble flakes grain vial cut0 cut1 cut2 cut3 pieces '
+                'whole ground jug dish meal full').split())
         models = {Path(m['file']).stem:m['shapes'] for m in assets['models']}
         assert required == models.keys()
+        assert {'Filter', 'CopperStill', 'Condenser', 'Receivers', 'CupRims'} <= {
+            shape['name'] for shape in models['apothecary']}
+        fluids = ('water', 'wine', 'mead', 'elixir', 'magicka', 'stamina')
+        assert len({manifest['files'][f'textures/TIC/{s}.dds'] for s in fluids}) == len(fluids)
+        for stat, base, first, second in (('magicka', 'wine', 'red_petals', 'briar'),
+                                          ('stamina', 'mead', 'thorax', 'antler')):
+            for suffix, material in (('base', base), ('stream', base), ('jug', base),
+                                     ('cut0', first), ('pieces', first), ('dish', first), ('flakes', first),
+                                     ('whole', second), ('ground', second), ('meal', second), ('grain', second),
+                                     ('infusion', stat), ('bubble', stat), ('full', stat),
+                                     ('vial', stat), ('draught', stat)):
+                assert any(Path(shape['diffuse'].replace('\\', '/')).stem == material
+                           for shape in models[stat + '_' + suffix]), (stat, suffix)
         for model in assets['models']:
             assert model['root'] == 'BSFadeNode'
             assert b'BSFadeNode' in z.read(model['file'])[:512]
@@ -58,19 +75,32 @@ def verify(archive, assets_json, dll, staged=()):
             assert len(shapes) == len({s['name'] for s in shapes}) > 0
             for shape in shapes:
                 assert shape['diffuse'].replace('\\', '/') in names
-                assert shape['normal'].replace('\\', '/') in names
+                normal = shape['normal'].replace('\\', '/')
+                assert normal in names
+                if Path(shape['diffuse'].replace('\\', '/')).stem in fluids:
+                    assert normal == 'textures/TIC/water_n.dds', shape['name']
         for name in (n for n in names if n.endswith('.dds')):
             dds = z.read(name)
             assert dds[:4] == b'DDS '
             height, width, pitch, depth, mipmaps = struct.unpack_from('<5I', dds, 12)
             assert width == height and pitch == width*4 and mipmaps == width.bit_length()
             assert len(dds) == 128 + sum(4*(width >> i)**2 for i in range(mipmaps))
+            if name == 'textures/TIC/water_n.dds':
+                assert width == 128 and set(dds[131::4]) == {172}, 'Unexpected liquid gloss'
+                for channel in (1, 2):
+                    values = dds[128 + channel:128 + 4*width*height:4]
+                    assert min(values) < 100 and max(values) > 155, 'Missing surface waves'
         runtime = {name for name in names if name.startswith(('SKSE/', 'meshes/', 'textures/'))}
         for folder in staged:
+            settings = ini
+            if left_handed:
+                assert folder.name == 'test_TIC_Workshop_VR' and ini.count(b'LeftHanded=0') == 1
+                settings = ini.replace(b'LeftHanded=0', b'LeftHanded=1')
             for name in runtime:
                 data = (folder / name).read_bytes()
-                if name == 'SKSE/Plugins/TIC.ini' and data.startswith(ini):
-                    extra = data[len(ini):].replace(b'\r\n', b'\n').strip()
+                if name == 'SKSE/Plugins/TIC.ini':
+                    assert data.startswith(settings), 'Unexpected interface, key or hand overrides'
+                    extra = data[len(settings):].replace(b'\r\n', b'\n').strip()
                     assert extra in (b'', b'[Debug]\nTrace=1'), 'Unexpected test overrides'
                 else:
                     assert sha256(data).hexdigest() == manifest['files'][name], name
@@ -84,5 +114,6 @@ if __name__ == '__main__':
     parser.add_argument('assets_json', type=Path)
     parser.add_argument('dll', type=Path)
     parser.add_argument('--staged', action='append', default=[], type=Path, help='Test mod root, repeat per edition')
+    parser.add_argument('--left-handed', action='store_true', help='Expect the VR test profile hand override')
     args = parser.parse_args()
-    verify(args.archive, args.assets_json, args.dll, args.staged)
+    verify(args.archive, args.assets_json, args.dll, args.staged, args.left_handed)

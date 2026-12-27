@@ -109,6 +109,11 @@ def gesture(forge, entering, resume=None):
         yield closed('Hidden ' + name)
 
 
+# Each publish changes the tool position in one update. At 180 Hz the
+# discontinuity cutoff is 6.72 units. Use six-unit descending segments.
+STROKE = (('Raise', 22), ('Approach', 16), ('Strike', 10), ('Follow through', 4), ('Rebound', 22))
+
+
 def vr_actions():
     yield from gesture(True, True)
     yield pose('Heat and switch target', hand(True,-46,-40,-5), hand(True,2,-20,22,0,TRIGGER), 4.2, gaze=-38)
@@ -118,10 +123,8 @@ def vr_actions():
     yield pose('Flip on anvil', hand(True,0,-40,-5,0,TRIGGER), hand(True,0,-20,22), .65, gaze=-38)
     yield released('Release tongs trigger')
     yield hud('Working other side', 'Face B')
-    yield pose('Lower hammer', hand(True,0,-40,-5), hand(True,0,-20,13), gaze=-38)
-    yield track('Check descent')
-    yield pose('Strike centre', hand(True,0,-40,-5), hand(True,0,-20,2,0,GRIP), .6, gaze=-38)
-    yield released('Release hammer')
+    for name, height in STROKE:
+        yield from motion(name + ' centre', hand(True, 0, -40, -5), hand(True, 0, -20, height), 0)
     yield hud('Hot hit registered', 'Rhythm 0/1')
     yield from gesture(True, False)
     yield from gesture(False, True)
@@ -169,7 +172,7 @@ def motion(name, left, right, hold):
         yield track('Observe ' + name)
 
 
-def finish_weapon(sword):
+def finish_weapon(sword, *, gaps=False, left_handed=False):
     ingredients = {'5ACE4': 2 if sword else 1, '800E4': 1}
     products = ['1397E', '12EB7']
     yield from supply(ingredients, products)
@@ -181,19 +184,37 @@ def finish_weapon(sword):
         left = hand(True, x, -40, -5, 0, TRIGGER if flip else 0)
         button = TRIGGER if select else GRIP if hold and not flip else 0
         right = hand(True, 0, y-20, z, 0, button)
+        if left_handed:
+            # The forge mirrors its anchor, fire and bath. The entry gesture
+            # still selects the station by physical left vs right hand height.
+            left, right = right, left
+            for controller in (left, right):
+                controller['matrix'][3] *= -1
         yield from motion(name, left, right, hold)
 
-    yield from move('Heat stock', -46, 0, 23, 4.5, select=sword)
+    yield from move('Heat stock', -46, 0, 23, 5.0, select=sword)
     yield hud('Check target', 'Iron sword' if sword else 'Iron dagger')
     for face in ('A', 'B'):
         if face == 'B':
-            yield from move('Reheat', -46, 0, 22, 2.0)
+            yield from move('Reheat', -46, 0, 22, 2.7)
             yield from move('Turn over', 0, 0, 22, .5, flip=True)
             yield hud('Check face', 'Face B')
-        for y in (-14, -9, -3, 3, 9, 14):
-            for name, height in (('Raise', 21), ('Approach', 13), ('Strike', 2), ('Rebound', 21)):
+        # Concentrating blows in only three spots leaves the blade too uneven
+        # to quench, despite completed zone counters on both faces.
+        rows = (-14, -14, 0, 0, 14, 14) if gaps else (-14, -9, -3, 3, 9, 14)
+        for y in rows:
+            for name, height in STROKE:
                 yield from move(f'{name} {face} {y}', 0, y, height)
         yield hud('Coverage ' + face, 'Near 100% / Mid 100% / Tip 100%')
+    if gaps:
+        yield from move('Inspect gaps', 0, 0, 22, 1.6)
+        yield hud('Gap advice', 'Strike between blue marks')
+        yield from move('Heat for repair', -46, 0, 22, 2.2)
+        for y in (-9, -4, 4, 9):
+            for name, height in STROKE:
+                yield from move(f'Repair {name} {y}', 0, y, height)
+        yield from move('Check shape', 0, 0, 22, .7)
+        yield hud('Ready after repair', 'Quench on left' if left_handed else 'Quench on right')
     yield from move('Heat for quench', -46, 0, 22, 2.2)
     yield hud('Before quench', 'Face B')
     yield from move('Immerse', 46, 0, 22, 1.5)
@@ -207,44 +228,84 @@ def finish_weapon(sword):
     yield closed('Forge closed')
 
 
-def finish_potion(distil):
-    ingredients = {'77E1C': 1, '4B0BA': 1}
-    products = ['3EADD', '3EADE', '3EAF2', '3EAF4']
-    yield from supply(ingredients, products)
+class BrewCase:
+    """Independent inventory expectations for the three supported formulas."""
+
+    def __init__(self, formula, distil, *, alternate=False):
+        self.selections = ('health', 'magicka', 'stamina').index(formula)
+        self.liquid = None
+        if formula == 'health':
+            self.ingredients = {'77E1C': 1, '4B0BA': 1}
+            self.products = ('3EADD', '3EADE', '3EAF2', '3EAF4')
+            self.cut, self.pieces, self.crush, self.meal = 'Blue flowers', 'Cut petals', 'Wheat', 'Ground wheat'
+        elif formula == 'magicka':
+            self.ingredients = {'77E1D': 1, '3AD61': 1}
+            self.liquid = 'C5348' if alternate else '3133C'
+            self.products = ('3EAE0', '3EAE1', '3EAF7', '3EAFA')
+            self.cut, self.pieces, self.crush, self.meal = 'Red flowers', 'Red petals', 'Briar heart', 'Crushed heart'
+        else:
+            self.ingredients = {'4DA73': 1, '6BC0A': 1}
+            self.liquid = '34C5D'
+            self.products = ('3EAE5', '39BE8', '3EAFD', '3EB00')
+            self.cut, self.pieces, self.crush, self.meal = ('Torchbug thorax', 'Thorax pieces',
+                                                          'Large antlers', 'Antler powder')
+        self.cost = dict(self.ingredients)
+        if self.liquid:
+            self.cost[self.liquid] = 1
+        self.expected = self.products[3 if distil else 1]
+        self.title = ('Fortify ' if distil else 'Restore ') + formula + ' II'
+
+    def select_desktop(self):
+        for liquid in ('Wine', 'Nord mead')[:self.selections]:
+            yield key('Select ' + liquid, 18, 360)
+            yield hud('Check base ' + liquid, liquid)
+
+
+def finish_potion(distil, formula='health', *, left_handed=False):
+    case = BrewCase(formula, distil)
+    yield from supply(case.cost, case.products)
     yield from gesture(False, True)
 
     def move(name, x, y, z, tilt=0, hold=0, take=False):
-        left = device(-.28, 1.15, -.30, 0, GRIP if hold and not take else 0)
-        right = hand(False, x, y, z, tilt, TRIGGER if take else 0)
+        # The cutting board and mortar stay in their physical locations.
+        support = device(.28 if left_handed else -.28, 1.15, -.30, 0, GRIP if hold and not take else 0)
+        tool = hand(False, x, y, z, tilt, TRIGGER if take else 0)
+        left, right = (tool, support) if left_handed else (support, tool)
         yield from motion(name, left, right, hold)
 
-    yield from move('Water', 0, -8, 18, -90, 2.6)
-    yield hud('Check water', 'Blue flowers')
+    for liquid in ('Wine', 'Nord mead')[:case.selections]:
+        yield from move('Select ' + liquid, 5, -12, 25, 0, .55, take=True)
+        yield hud('Check base ' + liquid, liquid)
+    yield from move('Pour base', 0, -8, 18, -90, 2.6)
+    yield hud('Check base poured', case.cut)
     for i in range(5):
         for arc, z in enumerate((14, 11, 8, 5, 2, -1, 6, 14)):
             yield from move(f'Knife {i+1}-{arc+1}', -28.5+3*min(i,3), -19, z)
-    yield hud('Check knife', 'Cut petals')
+    yield hud('Check knife', case.pieces)
     yield from move('Add petals', 0, -4, 18, -90, 1.4)
-    yield hud('Check petals', 'Wheat')
+    yield hud('Check petals', case.crush)
     for i in range(5):
         for arc, z in enumerate((24, 19, 15, 11, 8, 24)):
             yield from move(f'Pestle {i+1}-{arc+1}', 24, -9, z)
-    yield hud('Check mortar', 'Ground wheat')
+    yield hud('Check mortar', case.meal)
     yield from move('Add flour', 0, -4, 18, -90, 1.4)
     yield hud('Check mixture', 'Circle inside liquid')
-    for i in range(92):
-        angle = i * math.pi/18
-        yield from move(f'Stir {i:02}', 6*math.cos(angle), 6*math.sin(angle)-5, 18)
-    yield from move('Dip', 0, -5, 18, 0, .6)
+    # 7.2 degrees is inside the model's maximum single update at 180 Hz.
+    # Keep 15 samples of margin past the second complete revolution.
+    for i in range(116):
+        angle = i * math.tau / 50
+        # Place the ladle bowl at Z=6, halfway through the 2..10 scoop range.
+        yield from move(f'Stir {i:02}', 6*math.cos(angle), 6*math.sin(angle)-5, 19)
+    yield from move('Dip', 0, -5, 19, 0, .6)
     yield hud('Check ladle', 'Tip ladle into a funnel')
     yield from move('Drain', 24 if distil else -24, 26, 28, -90, 1.6)
     yield hud('Check route', 'Distilling' if distil else 'Straining')
     yield from move('Settle', 5, -12, 25, 0, 5.8 if distil else 2.2)
-    yield hud('Check bottle', 'Fortify health II' if distil else 'Restore health II')
+    yield hud('Check bottle', case.title)
     yield from gesture(False, False)
     yield from gesture(False, True, 'Bottled')
     yield from move('Take potion', 5, -12, 25, 0, 1.35, take=True)
-    yield from received(ingredients, products, '3EAF4' if distil else '3EADE')
+    yield from received(case.cost, case.products, case.expected)
     yield closed('Apothecary closed')
 
 
@@ -273,7 +334,8 @@ def checkpoint(save):
                 *checks, timeout=60 if save else 120)
 
 
-def desktop_save():
+def desktop_save(formula='health'):
+    case = BrewCase(formula, False)
     yield from enter_desktop(True, 'Forge before save')
     yield key('Select sword', 18, 380)
     yield hud('Initial target', 'Iron sword')
@@ -284,8 +346,11 @@ def desktop_save():
     yield hud('Hit landed', 'Rhythm 0/1')
     yield from leave_desktop(True, 'Leave forge')
     yield from enter_desktop(False, 'Potion before save')
+    yield from case.select_desktop()
     yield key('Tilt jug', 'mouseLeft', 2450)
-    yield hud('Ready to slice', 'Blue flowers')
+    if case.selections:
+        yield key('Try changing a filled jug', 18, 360)
+    yield hud('Ready to slice', case.cut)
     yield from leave_desktop(False, 'Leave potion')
     yield checkpoint(True)
     yield from enter_desktop(True, 'Forge after save')
@@ -306,7 +371,7 @@ def desktop_save():
     yield hud('Hit restored', 'Rhythm 0/1')
     yield from leave_desktop(True, 'Leave resumed forge')
     yield from enter_desktop(False, 'Resume potion')
-    yield hud('Water restored', 'Blue flowers')
+    yield hud('Base restored', case.cut)
     yield from leave_desktop(False, 'Leave resumed potion')
     yield key('Move outside station', 17, 430)
     yield step('Observe movement', 'inspect', {'kind': 'scene'}, equals('playerLoaded', True))
@@ -370,6 +435,7 @@ def forge_desktop(practice=False, sword=False):
     yield from enter_desktop(True, 'Reopen finished forge')
     yield hud('Blade restored', 'Quenched')
     if practice:
+        yield hud('Cost before refusal', 'Need 1 x Leather strips')
         yield key('Try without strip', 'mouseLeft', 1400)
         yield hud('Still ready', 'Quenched')
         for form, count in [('5ACE4', 1), ('800E4', 0), ('1397E', 0), ('12EB7', 0)]:
@@ -415,12 +481,19 @@ def read_view(name):
                 equals('pov', 'first'))
 
 
-def brew_desktop(distil=False):
-    ingredients, products = {'77E1C': 1, '4B0BA': 1}, ['3EADD','3EADE','3EAF2','3EAF4']
-    yield from supply(ingredients, products)
+def brew_desktop(distil=False, formula='health'):
+    missing_wine = formula == 'magicka'
+    case = BrewCase(formula, distil, alternate=missing_wine)
+    yield from supply(case.ingredients if missing_wine else case.cost, case.products)
+    if missing_wine:
+        yield quantity('3133C', 0, label='Initial')
+        yield quantity('C5348', 0, label='Initial')
     yield from enter_desktop(False, 'Open apothecary')
-    yield key('Pour water','mouseLeft',2375)
-    yield hud('Verify full pot','Blue flowers')
+    yield from case.select_desktop()
+    if missing_wine:
+        yield hud('Missing before pouring', 'Need Wine')
+    yield key('Pour base','mouseLeft',2375)
+    yield hud('Verify full pot',case.cut)
     yield read_view('Get initial camera')
     for axis in 'XYZ':
         yield step('Initial angle '+axis, 'papyrus', {'action':'call', 'script':'ObjectReference',
@@ -435,17 +508,17 @@ def brew_desktop(distil=False):
         yield player_pose('Check actor after cut '+str(i))
         yield step('Check workshop after cut '+str(i),'gfx',
                    {'menu':'HUD Menu','op':'get','path':INFO+'_visible'},equals('value',True))
-        yield hud('Check cutting '+str(i),f'{i+1}/4' if i != 3 else 'petal')
+        yield hud('Check cutting '+str(i),f'{i+1}/4' if i != 3 else case.pieces)
     yield aim('Move bowl to pot',0,0,12)
     yield player_pose('Verify petal bowl')
     yield key('Pour petals','mouseLeft',1160)
-    yield hud('Check petals','Wheat')
+    yield hud('Check petals',case.crush)
     yield aim('Move to mortar',24,-9,3)
     yield player_pose('Verify mortar view')
     for i in range(4):
         yield key('Pound wheat '+str(i),'mouseLeft',436)
         yield player_pose('Check actor after pound '+str(i))
-        yield hud('Check pounding '+str(i),f'{i+1}/4' if i != 3 else 'Ground wheat')
+        yield hud('Check pounding '+str(i),f'{i+1}/4' if i != 3 else case.meal)
     yield aim('Tip mortar into pot',0,0,12)
     yield player_pose('Verify flour bowl')
     yield key('Pour flour','mouseLeft',1200)
@@ -455,10 +528,12 @@ def brew_desktop(distil=False):
     # DevBench releases a held button after five seconds by default.
     hold['args']['maxHoldMs'] = 30000
     yield hold
-    for i in range(1,97):
-        a=2*math.pi*i/45
+    # A view change can reach the model in one tick. Stay below the angular
+    # discontinuity guard even at 180 Hz, with eight extra samples for the seam.
+    for i in range(1, 117):
+        a = math.tau*i/54
         yield aim('Swirl '+str(i),7*math.cos(a),7*math.sin(a),10)
-        if i%24==0 and i<96:
+        if i % 29 == 0 and i < 116:
             yield player_pose('Verify swirl '+str(i))
             yield read_view('Camera during swirl '+str(i))
             yield hud('Check swirl '+str(i), 'turns')
@@ -481,9 +556,18 @@ def brew_desktop(distil=False):
     yield read_view('Check regular camera')
     yield from leave_desktop(False, 'Close finished pot')
     yield from enter_desktop(False, 'Reopen finished pot')
-    yield hud('Potion restored', 'Bottled')
+    yield hud('Potion restored', case.title)
+    if missing_wine:
+        yield hud('Missing wine', 'Need Wine')
+        yield key('Try taking without wine', 'mouseLeft', 1380)
+        yield hud('Retained without wine', case.title)
+        for form in case.ingredients:
+            yield quantity(form, 1, label='Retained')
+        for form in case.products:
+            yield quantity(form, 0, label='Refused')
+        yield quantity(case.liquid, 1, supply=True)
     yield key('Take potion','mouseLeft',1380)
-    yield from received(ingredients, products, '3EAF4' if distil else '3EADE')
+    yield from received(case.cost, case.products, case.expected)
     yield closed('Check apothecary closed')
 
 
@@ -492,9 +576,19 @@ def desktop_cycle():
     yield from brew_desktop(distil=True)
 
 
+def desktop_maintenance():
+    """Check refusals, retries and co-save custody without replacing the session."""
+    yield from forge_desktop(practice=True)
+    yield from brew_desktop(False, 'magicka')
+    yield from desktop_save('stamina')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('case', choices=('se', 'se-save', 'se-forge', 'se-brew', 'se-cycle', 'se-guard', 'vr', 'vr-filter', 'vr-distil'))
+    parser.add_argument('case', choices=('se', 'se-save', 'se-forge', 'se-brew', 'se-cycle', 'se-guard',
+                                         'se-formula-save', 'se-magicka', 'se-stamina', 'se-workshop-save',
+                                         'vr', 'vr-filter', 'vr-distil', 'vr-magicka', 'vr-stamina',
+                                         'vr-gaps', 'vr-left', 'vr-workshop-magicka'))
     parser.add_argument('--out', required=True, type=Path)
     args = parser.parse_args()
     vr = args.case.startswith('vr')
@@ -509,10 +603,17 @@ def main():
                           *(equals('frame.' + device + '.valid', True) for device in ('hmd','left','right'))))
         if args.case == 'vr':
             steps.extend(vr_actions())
+        elif args.case in ('vr-gaps', 'vr-workshop-magicka'):
+            steps.extend(finish_weapon(sword=True, gaps=True))
+            if args.case == 'vr-workshop-magicka':
+                steps.extend(finish_potion(distil=True, formula='magicka'))
+        elif args.case in ('vr-magicka', 'vr-stamina'):
+            steps.extend(finish_potion(distil=args.case == 'vr-magicka', formula=args.case[3:]))
         else:
             alternate = args.case == 'vr-distil'
-            steps.extend(finish_weapon(sword=alternate))
-            steps.extend(finish_potion(distil=alternate))
+            left = args.case == 'vr-left'
+            steps.extend(finish_weapon(sword=alternate, left_handed=left))
+            steps.extend(finish_potion(distil=alternate, left_handed=left))
         steps.append(step('Release driver', 'driver', {'action':'release'}))
     else:
         steps.append(step('Confirm keyboard', 'input', {'action': 'capabilities'},
@@ -520,7 +621,11 @@ def main():
                           {'path': 'capabilities.keyboard.actions', 'contains': 'tap'}))
         choices = {'se': desktop, 'se-save': desktop_save, 'se-forge': forge_desktop,
                    'se-brew': brew_desktop, 'se-cycle': desktop_cycle,
-                   'se-guard': lambda: forge_desktop(practice=True)}
+                   'se-guard': lambda: forge_desktop(practice=True),
+                   'se-workshop-save': desktop_maintenance,
+                   'se-formula-save': lambda: desktop_save('stamina'),
+                   'se-magicka': lambda: brew_desktop(False, 'magicka'),
+                   'se-stamina': lambda: brew_desktop(True, 'stamina')}
         steps.extend(choices[args.case]())
     if args.out.name.lower() == 'config.json':
         parser.error('Choose a new scenario file, separate from the runner config')

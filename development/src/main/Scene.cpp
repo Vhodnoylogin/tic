@@ -52,6 +52,8 @@ bool Scene::Open(Station kind, RE::NiNode* parent, const RE::NiTransform& anchor
         if (kind == Station::Forge)
         {
             Add("anvil");
+            second_ = Add("gap");
+            Show(second_, false);
             Add("forge", {fireX, 0, 0});
             bathX_ = -fireX;
             Add("trough", {bathX_, 0, 0});
@@ -83,25 +85,31 @@ bool Scene::Open(Station kind, RE::NiNode* parent, const RE::NiTransform& anchor
         {
             Add("apothecary");
             second_ = Add("guide");
-            water_ = Add("water");
-            infusion_ = Add("infusion");
-            streams_ = {Add("stream"), Add("leaves"), Add("grain"), Add("draught")};
+            const auto* prefix = FormulaFor(brewing.State().formula).prefix;
+            const auto ingredient = [&](const char* slot, const char* original, Vec3 point = {})
+            {
+                return Add(*prefix ? (std::string(prefix) + slot).c_str() : original, point);
+            };
+            baseLiquid_ = ingredient("base", "water");
+            infusion_ = ingredient("infusion", "infusion");
+            funnel_ = ingredient("infusion", "infusion");
+            receiver_ = ingredient("infusion", "infusion");
+            streams_ = {ingredient("stream", "stream"), ingredient("flakes", "leaves"),
+                        ingredient("grain", "grain"), ingredient("draught", "draught")};
             for (auto& bubble : bubbles_)
             {
-                bubble = Add("bubble");
+                bubble = ingredient("bubble", "bubble");
             }
-            vial_ = Add("vial");
-            petals_ = Add("petals", board);
-            wheat_ = Add("wheat", mortar);
-            flour_ = Add("flour", mortar);
-            const char* names[]{"jug", "knife", "herb", "pestle", "mash", "ladle", "ladle", "full"};
-            for (int i = 0; i < 8; ++i)
-            {
-                tools_[i] = Add(names[i]);
-            }
+            vial_ = ingredient("vial", "vial");
+            pieces_ = ingredient("pieces", "petals", board);
+            whole_ = ingredient("whole", "wheat", mortar);
+            ground_ = ingredient("ground", "flour", mortar);
+            tools_ = {ingredient("jug", "jug"), Add("knife"), ingredient("dish", "herb"), Add("pestle"),
+                      ingredient("meal", "mash"), Add("ladle"), Add("ladle"), ingredient("full", "full")};
             for (int i = 0; i < 4; ++i)
             {
-                flowers_[i] = Add(("flower" + std::to_string(i)).c_str(), board);
+                const auto stem = *prefix ? std::string(prefix) + "cut" : "flower";
+                portions_[i] = Add((stem + std::to_string(i)).c_str(), board);
             }
             Brew(brewing, {{0, 0, 22}, 0}, {});
         }
@@ -130,22 +138,24 @@ void Scene::Close()
         root->parent->DetachChild(root.get());
     }
     tools_ = {};
-    flowers_ = {};
+    portions_ = {};
     sparks_ = {};
     hammer_.reset();
     guide_.reset();
     second_.reset();
-    water_.reset();
+    baseLiquid_.reset();
     infusion_.reset();
+    funnel_.reset();
+    receiver_.reset();
     streams_ = {};
     bubbles_ = {};
     ripples_ = {};
     wave_ = 1;
     elapsed_ = 0;
     vial_.reset();
-    petals_.reset();
-    wheat_.reset();
-    flour_.reset();
+    pieces_.reset();
+    whole_.reset();
+    ground_.reset();
     root.reset();
     age_ = 1;
 }
@@ -267,6 +277,7 @@ void Scene::DisplayBlade()
 {
     Show(hammer_, false);
     Aim(std::nullopt);
+    Show(second_, false);
     stock.SetHeat(0.08F, true);
 }
 
@@ -296,12 +307,21 @@ void Scene::Aim(std::optional<Vec3> target)
     }
 }
 
+void Scene::MarkGap(const Placement& pose, std::optional<Vec3> point)
+{
+    Show(second_, point.has_value());
+    if (point)
+    {
+        second_->local.rotate.SetEulerAnglesXYZ(0, 0, pose.yaw);
+        Place(second_, pose.StationPoint(*point) + Vec3{0, 0, .38F});
+    }
+}
+
 void Scene::Brew(const Brewing& brewing, Utensil tool, const RE::NiMatrix3& rotation)
 {
     const auto& b = brewing.State();
     const auto step = b.step;
     const int index = static_cast<int>(step);
-    const bool collecting = step == Step::Filter || step == Step::Distil;
     const bool decant = step == Step::Decant;
     for (int i = 0; i < 8; ++i)
     {
@@ -314,24 +334,33 @@ void Scene::Brew(const Brewing& brewing, Utensil tool, const RE::NiMatrix3& rota
     }
     for (int i = 0; i < 4; ++i)
     {
-        Show(flowers_[i], i >= int(b.slices));
+        Show(portions_[i], i >= int(b.slices));
     }
-    Show(petals_, b.slices > 0 && step <= Step::Slice);
-    Place(petals_, board + Vec3{-6 + 1.5F * b.slices, 0, 0.3F}, std::max(0.1F, b.slices / 4.0F));
-    Show(wheat_, b.pounds < 4);
-    Place(wheat_, mortar, std::max(0.1F, 1 - b.pounds * 0.2F));
-    Show(flour_, b.pounds > 0 && step <= Step::Crush);
-    Place(flour_, mortar, std::max(0.1F, b.pounds / 4.0F));
-    Show(water_, b.volume > 0 && step <= Step::AddPetals);
-    Show(infusion_, step >= Step::Crush);
-    Place(water_, {0, 0, brewing.LiquidZ()});
-    Place(infusion_, {0, 0, brewing.LiquidZ()});
-    // A fleck orbiting at the tip provides a visible stirring reference.
-    if (step == Step::Stir)
+    Show(pieces_, b.slices > 0 && step <= Step::Slice);
+    Place(pieces_, board + Vec3{-6 + 1.5F * b.slices, 0, 0.3F}, std::max(0.1F, b.slices / 4.0F));
+    Show(whole_, b.pounds < 4);
+    Place(whole_, mortar, std::max(0.1F, 1 - b.pounds * 0.2F));
+    Show(ground_, b.pounds > 0 && step <= Step::Crush);
+    Place(ground_, mortar, std::max(0.1F, b.pounds / 4.0F));
+    const float level = brewing.LiquidZ();
+    // The first ingredient floats on the base. The coloured infusion spreads
+    // with the area covered by the second pour, then follows the actual spoon.
+    const float mix = step < Step::AddMeal ? 0.0F : step == Step::AddMeal ? b.transfer : 1.0F;
+    Show(baseLiquid_, b.volume > 0 && mix < 1);
+    Show(infusion_, mix > 0);
+    Place(baseLiquid_, {0, 0, level - .08F * mix});
+    Place(infusion_, {0, 0, level + .08F * (1 - mix)}, std::sqrt(std::max(.001F, mix)));
+    const float current = .15F * elapsed_ + .75F * b.winding;
+    infusion_->local.rotate.SetEulerAnglesXYZ(0, 0, current);
+    if ((step == Step::AddPetals && b.transfer > 0) || (step >= Step::Crush && step <= Step::Stir))
     {
-        Show(petals_, true);
-        const float a = b.winding;
-        Place(petals_, {6 * std::cos(a), 6 * std::sin(a), brewing.LiquidZ() + 0.1F}, 0.52F);
+        Show(pieces_, true);
+        const float amount = step == Step::AddPetals ? b.transfer : 1;
+        const float arc = std::abs(b.winding) / (2 * fullTurn);
+        const float radius = 2 + arc * 4;
+        pieces_->local.rotate.SetEulerAnglesXYZ(0, 0, current * 2);
+        Place(pieces_, {radius * std::cos(current), radius * std::sin(current), level + .18F},
+              std::max(.08F, amount * (1.25F - arc)));
     }
     Show(guide_, index < 8 && (!decant || !b.distilled));
     Show(second_, decant && (b.transfer == 0 || b.distilled));
@@ -353,15 +382,45 @@ void Scene::Brew(const Brewing& brewing, Utensil tool, const RE::NiMatrix3& rota
     const bool precise = step == Step::Slice || step == Step::Crush;
     Place(guide_, target + Vec3{0, 0, precise ? 1.4F : 0.3F}, precise ? 2.6F : step == Step::Stir ? 1.6F : 5);
     Place(second_, still + Vec3{0, 0, 0.3F}, 5);
+    // Reuse the potion surface at each end. A conical funnel drains at a
+    // different depth per unit volume than the straight-sided measuring cup.
+    const auto levels = brewing.Levels();
+    Show(funnel_, levels.funnel > 0);
+    Show(receiver_, levels.receiver > 0);
+    const auto outlet = b.distilled ? still : sieve;
+    if (levels.funnel > 0)
+    {
+        const float fraction = std::cbrt(levels.funnel);
+        const float z = b.distilled ? 12.1F + fraction * 3 : 10.1F + fraction * 5;
+        const float radius = b.distilled ? 2 + fraction * 2.8F : 0.6F + fraction * 4.95F;
+        Place(funnel_, {outlet.x, outlet.y, z}, radius / 10.9F);
+    }
+    const float fillZ = .55F + levels.receiver * 2.8F;
+    if (levels.receiver > 0)
+    {
+        Place(receiver_, {outlet.x, outlet.y, fillZ}, 2.81F / 10.9F);
+        if (b.distilled)
+        {
+            // The coil drips. Use the idle simmering bubbles for falling drops.
+            for (int i = 0; i < 2; ++i)
+            {
+                const float phase = levels.receiver * 13.5F - i * .5F;
+                const float fall = phase - std::floor(phase);
+                Show(bubbles_[i], phase >= 0);
+                Place(bubbles_[i], {outlet.x, outlet.y, 4.5F - (4.5F - fillZ) * fall * fall}, .66F);
+            }
+        }
+    }
+    const bool filtering = step == Step::Filter && levels.receiver > 0;
     const int streamIndex = step == Step::Base ? 0 : step == Step::AddPetals ? 1 : step == Step::AddMeal ? 2 : 3;
     for (int i = 0; i < 4; ++i)
     {
-        Show(streams_[i], i == streamIndex && (brewing.flowing || collecting));
+        Show(streams_[i], i == streamIndex && (brewing.flowing || filtering));
     }
     auto& stream = streams_[streamIndex];
-    if (collecting)
+    if (filtering)
     {
-        Place(stream, b.distilled ? Vec3{24, 13, 5.2F} : Vec3{-24, 13, 10}, b.distilled ? 1.2F : 6);
+        Place(stream, {outlet.x, outlet.y, 10}, 10 - fillZ);
     }
     else if (brewing.flowing)
     {
@@ -372,6 +431,8 @@ void Scene::Brew(const Brewing& brewing, Utensil tool, const RE::NiMatrix3& rota
         }
     }
     Show(vial_, step == Step::Done);
-    Place(vial_, {b.distilled ? 24.0F : -24.0F, 1, 0});
+    // The mortar hides a bottle directly below the still from the SE eye point.
+    // Bring the sealed result to the clear front strip, on the chosen side.
+    Place(vial_, {b.distilled ? 9.0F : -9.0F, -17, 0}, 1.18F);
 }
 } // namespace tic

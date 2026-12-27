@@ -5,6 +5,19 @@
 
 namespace tic
 {
+class VrikInterface;
+class ToolHands
+{
+  public:
+    void Connect();
+    void Present(Station station, Step step, bool finishedBlade, bool leftHanded);
+    void Release() { Present(Station::None, Step::Base, false, false); }
+
+  private:
+    VrikInterface* api_{};
+    std::array<FingerPose, 2> applied_{};
+};
+
 struct VRInput
 {
     RE::NiTransform head{}, left{}, right{};

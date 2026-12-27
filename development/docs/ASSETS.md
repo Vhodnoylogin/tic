@@ -7,6 +7,7 @@ Build after exporting the canonical simulation mesh:
 ```powershell
 target\workshop\Release\tic-model-tests.exe --export target\billet-mesh.json
 python -B development/tools/build_assets.py --pynifly '..\..\Tools\morphbench-0.7.1\vendor\io_scene_nifly' --mesh target\billet-mesh.json --out target\assets\Data
+python -B development/src/test/CheckBench.py --pynifly '..\..\Tools\morphbench-0.7.1\vendor\io_scene_nifly'
 ```
 
 `--pynifly` accepts any complete compatible PyNifly installation. The manifest records
@@ -46,6 +47,33 @@ floor height to accommodate VR and desktop placement. Use level ground.
 No ground raycast, Havok collision or light source is attached to the fixtures.
 
 The apothecary includes two receivers, a funnel, a copper coil and a cauldron.
+The water recipe retains its unprefixed model names. Each of the other recipes
+adds 19 meshes under `magicka_` or `stamina_`. Only the selected set is loaded
+at the station. The corresponding jug bands, surface, stream, cut portions,
+fragments, mortar, cup, bubbles, ladle and bottle change together. The shared
+knife, pestle, empty ladle and table keep the same working coordinates.
+The surface colour is recipe-specific. All six liquids share the same
+`water_n.dds` wave normals and gloss. During finishing, two small copies of
+the infusion surface represent the liquid in the funnel and in the receiving
+cup. Their levels come from the saved transfer fraction and collection time.
+After a one-second priming delay the coil drips into the cup. The filter uses
+a continuous stream. The sealed bottle sits on the front edge at X ±9 and
+Y −17, clear of the mortar.
+
+CheckBench reads the generated meshes. It measures the inner and outer
+radius of each vessel on a vertical cross-section at 100 fill levels. A
+40-sided surface must reach the inner wall at its top and stay inside the
+outer wall across its full thickness. The test includes a conservative
+allowance for the relative rotation of polygonal walls and liquid.
+It also checks the two cup bores and casts rays from the QASmoke eye and
+nominal virtual headset positions to
+the two sides of each bottle body, brass seal and cork on both sides of the
+bench. The previous right-hand location must be obscured by the mortar in
+the desktop fixture. These geometric checks exclude lighting, culling,
+hands and camera field of view. Use an in-game frame to check rendering.
+
+The forge gap marker consists of two emissive blue chevrons in `gap.nif`.
+Its centre is left open for the aiming reticle and hammer head.
 The tools use the working point as their model origin. Scene switches their
 visibility, moves the liquid surface and shows bubbles, streams and particles.
 Impact sparks and quench ripples are short-lived meshes. Procedural definitions
@@ -54,3 +82,22 @@ are in `development/tools/build_assets.py`, `workshop_assets.py` and
 steel, stone, coals and wood have generated normal maps. Surface normals and
 tangents are static after billet deformation. No Bethesda or third-party models
 or textures are redistributed.
+
+### Optional studio inspection
+
+[RenderWorkshop.py](../src/test/RenderWorkshop.py) opens the generated meshes
+and textures directly. It checks their manifest before preparing a fixed
+camera and lighting in a fresh background Blender session. For example, with
+Blender 5.3 and the same PyNifly installation used above, run from the root
+
+```powershell
+blender --background --factory-startup --offline-mode -noaudio --threads 2 --python-exit-code 3 --python development/src/test/RenderWorkshop.py -- --pynifly '..\..\Tools\morphbench-0.7.1\vendor\io_scene_nifly' --scene still --out target/still.png
+```
+
+Choose `forge` to inspect the hammer, tongs and gap marker. The `water`,
+`wine` and `mead` fixtures show a pour and both raw ingredients. The
+`filter` and `still` close-ups compare the upper and lower surfaces at
+half transfer. The `vial` fixture checks the front display position.
+Use a new output filename and remove the local image after inspection.
+These are studio renders, with different lighting and shading from Skyrim.
+They cannot establish in-game visibility or input behavior.

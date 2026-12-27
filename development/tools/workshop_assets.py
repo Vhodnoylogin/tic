@@ -153,20 +153,21 @@ def generate(build, box, rivet, dds, textures, noise):
     tint('linen',(186,155,105))
     tint('herb',(66,101,184))
     tint('mash',(216,165,69))
-    tint('water',(40,121,163))
-    tint('elixir',(49,173,124))
     tint('clay',(124,54,35))
     glow={'emissive':(1,0.32,0.03),'emit_mult':2.6}
-    green={'emissive':(0.03,0.37,0.17),'emit_mult':1.5}
+    ruby={'emissive':(.26,.07,.05),'emit_mult':.8,'gloss':54}
     blue={'emissive':(0.08,0.19,0.22)}
     build('trough.nif',[
         ('Staves',lathe(0,0,[(0,-114),(17.6,-114),(17.6,-55),(18,-55),(21,4),(19,4),(17,-45),(0,-45)],20),'wood',{}),
         ('Hoops',merge([band(0,0,1,21.5,2,1),band(0,0,-40,19.5,2,1),band(0,0,-56,18.4,2,1),band(0,0,-65,18.1,2,1)]),'iron',{}),
         ('Brine',rivet(0,0,-1,3.45,18.7,32),'water',blue)])
     build("ripple.nif",[("Ripple",band(0,0,0,1,.014,.055),"water",{"emissive":(.4,.7,.8),"gloss":18})])
-    build("bubble.nif",[("Bubble",lathe(0,0,[(0,-.38),(.42,-.13),(.4,.13),(0,.34)],7),"elixir",green)])
     build('spark.nif',[('Scale',lathe(0,0,[(0,-0.8),(0.24,0),(0,0.8)],6),'marker',glow)])
     build('guide.nif',[('Guide',band(0,0,0,1,0.09,0.12),'marker',glow)])
+    # Two inward-facing chevrons leave the actual hammer contact unobstructed.
+    gap = merge(rod((side*4.3,d*1.15,0), (side*2.15,0,0), .19, 7)
+                for side in (-1,1) for d in (-1,1))
+    build('gap.nif', [('Gap',gap,'water',{'emissive':(.08,.54,1),'emit_mult':2.1})])
     table=[]
     def part(name, geom, material, options=None):
         table.append((name,geom,material,options or {}))
@@ -181,65 +182,127 @@ def generate(build, box, rivet, dds, textures, noise):
     part('MortarRim',band(24,-9,5.8,8.25,1),'brass')
     part('Brazier',lathe(0,0,[(0,0),(12,0),(13,1.8),(0,1.8)]),'stone')
     part('Embers',merge(rivet(10*cos(i*tau/14),10*sin(i*tau/14),1.8,2.6,1.7,7) for i in range(14)),'coal',glow)
-    part('Cauldron',lathe(0,0,[(0,2),(8,2),(12,4),(13,8),(12,11),(12.5,12),(11.3,12),(11,4.5),(8,3),(0,3)],40),'iron')
+    # A quarter-unit-thick surface starts at Z=3. The bottom casting must
+    # enclose its lower edge even on the first frame of a pour.
+    part('Cauldron',lathe(0,0,[(0,2),(8,2),(11.35,2.55),(12,4),(13,8),(12,11),(12.5,12),
+                               (10.85,12),(10.8,4.5),(8,3),(0,3)],40),'iron')
     part('CauldronLip',merge([band(0,0,11.5,12.9,0.8),band(0,0,4,12.5,0.6)]),'brass')
     part('Handles',merge(rod((i*12,-2,9),(i*12,2,9),1.2) for i in (-1,1)),'brass')
     part('DripStand',merge([rod((-31,13,0),(-31,13,16),0.8),band(-24,13,15,7.4,1),
-                            rod((31,13,0),(31,13,15),0.8),rod((31,13,15),(27,13,15),0.7)]),'iron')
-    part('Filter',lathe(-24,13,[(1,10),(7,16),(6.5,16),(0.6,10)]),'linen')
-    part('CopperStill',lathe(24,13,[(0,11),(3,11.5),(5.5,14),(6,16),(5.4,16),(4.7,14),(2,12),(0,12)]),'brass')
+                            rod((31,13,0),(31,13,15),0.8),rod((31,13,15),(29.65,13,15),0.7)]),'iron')
+    # Follow the surface slopes in Scene::Brew. A slight overlap closes
+    # the seam between the 32-sided vessel and its 40-sided contents.
+    part('Filter',lathe(-24,13,[(1,10),(7,16),(6.41,16),(.47,10)]),'linen')
+    part('CopperStill',lathe(24,13,[(0,11),(3,11.5),(5.5,14),(6,16),(5.6,16),(1.86,12),(0,12)]),'brass')
     coil=[(24,13,12),(24,13,10)]
     coil.extend((24+3*sin(i*tau/20),13+3*cos(i*tau/20),10-i*0.08) for i in range(61))
     coil.extend([(24,13,5.2),(24,13,4.5)])
     part('Condenser',merge(rod(a,b,0.48,8) for a,b in zip(coil,coil[1:])),'brass')
-    part('Receivers',merge(lathe(x,13,[(0,0),(2.5,0),(3,2.5),(1.2,3.4),(1.2,4.2),(0.8,4.2),(0.8,3.4)])
+    # The visible liquid rises from .55 to 3.35 inside a straight 2.8-unit bore.
+    part('Receivers',merge(lathe(x,13,[(0,0),(3,0),(3.2,3.6),(2.8,3.6),(2.8,.48),(0,.48)])
                            for x in (-24,24)),'clay')
+    part('CupRims',merge(band(x,13,3.25,3.29,.32) for x in (-24,24)),'brass')
     build('apothecary.nif',table)
-    for name,color,opts in [('water','water',blue),('infusion','elixir',green)]:
-        build(name+'.nif',[(name,rivet(0,0,-0.25,0,10.9,40),color,opts)])
-    build('stream.nif',[('Stream',rivet(0,0,-1,0,0.04,10),'water',blue)])
-    build('draught.nif',[('Draught',rivet(0,0,-1,0,.04,10),'elixir',green)])
-    for name, material in [('leaves','herb'),('grain','mash')]:
-        particles=merge(rivet(.055*cos(i*4),.055*sin(i*4),-(i+1)/16,-(i+.5)/16,.019,5)
-                        for i in range(16))
-        build(name+'.nif',[('Particles',particles,material,{})])
-    build('vial.nif',[('Bottle',lathe(0,0,[(0,0),(2,0),(2.8,1.5),(2.4,3.6),(1,4.5),(1,6),(0,6)]),'elixir',green),
-                      ('Cork',rivet(0,0,6,6.8,0.9),'wood',{}),('Seal',band(0,0,5.3,1.3,0.6),'brass',{})])
-    for i in range(4):
-        # One intact flower stalk per cut, replaced by scattered fragments.
-        x=i*3-4.5
-        build('flower'+str(i)+'.nif',[
-            ('Stem',rod((x,-4,0),(x,2,.6),.18),'elixir',{}),
-            ('Heart',rivet(x,2,.8,1.18,.5,8),'mash',{}),
-            ('Petals',merge(rod((x,2,0.3),(x+1.26*cos(a+i),2+1.26*sin(a+i),.92),.56,6) for a in range(6)),'herb',{})])
-    build('petals.nif',[('Petals',merge(rivet(5*cos(i*2.4)*i/20,4*sin(i*2.4)*i/20,0,0.4,0.7,6)
-                         for i in range(1,21)),'herb',{})])
-    kernels=[]
-    for x in (-3,-1,1,3):
-        for i in range(5):
-            y=i*1.18-2.35
-            for side in (-1,1):
-                p=x+y*.19
-                kernels.append(rod((p,y,.6),(p+side*.65,y+.84,1+.13*sin(i+x)),.38,7))
-    build('wheat.nif',[
-        ('Straw',merge(rod((i-.6,-3.8,.35),(i+.6,3.6,.75),.14) for i in (-3,-1,1,3)),'linen',{}),
-        ('Grain',merge(kernels),'mash',{})])
-    build('flour.nif',[('Flour',lathe(0,0,[(0,0),(5,0),(4,0.8),(0,1.5)]),'mash',{})])
-    # Local origin at working tip. Handles extend toward the player's grip.
-    build('knife.nif',[('Blade',box((-0.2,-4,0),(0.2,6,3.4)),'metal',{}),
+    # Every recipe has the same working points. The jug contents, portions,
+    # mortar, falling fragments, ladle and finished bottle change as a set.
+    for material, rgb in {
+        'red_petals': (193, 41, 45), 'briar': (147, 72, 25),
+        'thorax': (218, 196, 42), 'antler': (195, 174, 127)
+    }.items():
+        tint(material, rgb)
+
+    # Readable silhouettes against a dark bench without lighting the cell.
+    trim = {'emissive':(.40,.29,.15), 'gloss':48}
+    edge = {'emissive':(.32,.33,.35), 'gloss':65}
+    build('knife.nif',[('Blade',box((-0.2,-4,0),(0.2,6,3.4)),'metal',edge),
                        ('Haft',rod((0,-4,2.5),(0,-14,2.5),1),'wood',{}),
-                       ('Bolster',box((-1,-5,0.6),(1,-4,4)),'brass',{})])
+                       ('Bolster',box((-1,-5,0.6),(1,-4,4)),'brass',trim)])
     build('pestle.nif',[('Pestle',lathe(0,0,[(0,0),(2,0.5),(2.4,2.5),(1.2,6),(1.5,16),(0,16)]),'stone',{}),
-                        ('Grip',band(0,0,10,1.7,4),'wood',{})])
-    build('jug.nif',[('Jug',lathe(0,0,[(0,-13),(4,-13),(5,-10),(5,-6),(2,-4),(2,0),(1.4,0),(1.4,-4)]),'clay',{}),
-                     ('Collar',merge([band(0,0,-1,2.3,1),band(0,0,-8,5.2,1)]),'brass',{}),
-                     ('Source',rivet(0,0,-1,-0.5,1.4),'water',blue)])
-    for color in ('herb','mash'):
-        build(color+'.nif',[('Cup',lathe(0,0,[(0,-6),(3,-6),(5,0),(4.5,0),(3,-5),(0,-5)]),'wood',{}),
-                            ('Contents',rivet(0,0,-2,-0.8,4),color,{})])
-    for filled in (False,True):
-        ladle=[('Bowl',lathe(0,0,[(0,-1.7),(2,-1),(3,0),(2.5,0),(0,-1.2)]),'brass',{}),
-               ('Handle',rod((0,-2,0),(0,-6,17),0.8),'wood',{})]
-        if filled:
-            ladle.append(('Liquid',rivet(0,0,-0.5,-0.1,2.35),'elixir',green))
-        build(('full' if filled else 'ladle')+'.nif',ladle)
+                        ('Grip',band(0,0,10,1.7,4),'wood',{}),
+                        ('Ferrules',merge(band(0,0,z,1.76,.65) for z in (9.6,13.8)),'brass',trim)])
+    ladle = [('Bowl',lathe(0,0,[(0,-1.7),(2,-1),(3,0),(2.5,0),(0,-1.2)]),'brass',trim),
+             ('Handle',rod((0,-2,0),(0,-6,17),0.8),'wood',{}),
+             ('Endcap',rod((0,-5.63,15.43),(0,-6.05,17.22),1.02),'brass',trim)]
+    build('ladle.nif', ladle)
+
+    def batch(prefix, liquid, herb, meal, drink, glint, shine):
+        def model(slot, original, parts):
+            build((prefix + slot if prefix else original) + '.nif', parts)
+
+        model('base', 'water', [('water',rivet(0,0,-.25,0,10.9,40),liquid,glint)])
+        model('infusion', 'infusion', [('infusion',rivet(0,0,-.25,0,10.9,40),drink,shine)])
+        model('stream', 'stream', [('Stream',rivet(0,0,-1,0,.04,10),liquid,glint)])
+        model('draught', 'draught', [('Draught',rivet(0,0,-1,0,.04,10),drink,shine)])
+        model('bubble', 'bubble', [
+            ('Bubble',lathe(0,0,[(0,-.5),(.56,-.18),(.54,.18),(0,.46)],9),drink,shine),
+            ('Glint',rod((-.19,-.21,.29),(.12,-.22,.38),.09,6),'linen',{'emissive':(.45,.49,.53)})])
+        for slot, original, material in [('flakes','leaves',herb),('grain','grain',meal)]:
+            particles = merge(rivet(.055*cos(i*4),.055*sin(i*4),-(i+1)/16,-(i+.5)/16,.019,5)
+                              for i in range(16))
+            model(slot, original, [('Particles',particles,material,{})])
+        model('vial', 'vial', [
+            ('Bottle',lathe(0,0,[(0,0),(2,0),(2.8,1.5),(2.4,3.6),(1,4.5),(1,6),(0,6)]),drink,shine),
+            ('Cork',rivet(0,0,6,6.8,.9),'wood',{}), ('Seal',band(0,0,5.3,1.3,.6),'brass',trim)])
+        for i in range(4):
+            x = i*3-4.5
+            if herb == 'thorax':
+                # A single luminous thorax divided into four segments.
+                parts = [('Chitin',rod((x-1.38,0,.9),(x+1.38,0,.9),1.24,12),herb,glint),
+                         ('Ridge',rod((x-1.45,0,.9),(x-.95,0,.9),1.33,12),'iron',{}),
+                         ('Fins',merge(rod((x,side,.9),(x-.85,side*2.8,.25),.28) for side in (-1,1)),'brass',{})]
+            else:
+                parts = [('Stem',rod((x,-4,0),(x,2,.6),.18),'stamina',{}),
+                         ('Heart',rivet(x,2,.8,1.18,.5,8),'mash',{}),
+                         ('Petals',merge(rod((x,2,.3),(x+1.26*cos(a+i),2+1.26*sin(a+i),.92),.56,6)
+                                         for a in range(6)),herb,{})]
+            model('cut'+str(i), 'flower'+str(i), parts)
+        model('pieces','petals',[
+            ('Petals',merge(rivet(5*cos(i*2.4)*i/20,4*sin(i*2.4)*i/20,0,.4,.7,6) for i in range(1,21)),herb,{})])
+        if meal == 'briar':
+            # A ridged seed with a spiralling collar of thorns.
+            core = lathe(0,0,[(0,0),(2.25,.8),(3.1,2.7),(2.5,4.6),(.85,5.5),(0,5.4)],16)
+            thorns = merge(rod((2.6*cos(i),2.6*sin(i),2.6), (4*cos(i+.4),4*sin(i+.4),4.6+.6*sin(4*i)),.36,6)
+                           for i in range(12))
+            whole = [('Seed',core,'red_petals',{}), ('Thorns',thorns,meal,{}),
+                     ('Calyx',band(0,0,3.6,3.1,.5),meal,{})]
+        elif meal == 'antler':
+            branches = []
+            for side in (-1,1):
+                def tine(a,b,r):
+                    branches.append(rod((a[0]*side,*a[1:]),(b[0]*side,*b[1:]),r))
+                tine((1,-3,.9),(2.7,0,2.6),.78)
+                tine((2.7,0,2.6),(2,3.7,4.6),.64)
+                tine((2.7,0,2.6),(4,1.6,5.8),.43)
+                tine((2,3.7,4.6),(3,4,6.6),.37)
+                tine((1,-3,.9),(1,-1,5.5),.43)
+            whole = [('Tines',merge(branches),meal,{})]
+        else:
+            kernels = []
+            for x in (-3,-1,1,3):
+                for i in range(5):
+                    y = i*1.18-2.35
+                    for side in (-1,1):
+                        p = x+y*.19
+                        kernels.append(rod((p,y,.6),(p+side*.65,y+.84,1+.13*sin(i+x)),.38,7))
+            whole = [('Straw',merge(rod((i-.6,-3.8,.35),(i+.6,3.6,.75),.14) for i in (-3,-1,1,3)),'linen',{}),
+                     ('Grain',merge(kernels),meal,{})]
+        model('whole','wheat',whole)
+        model('ground','flour',[('Flour',lathe(0,0,[(0,0),(5,0),(4,.8),(0,1.5)]),meal,{})])
+        jug = [('Jug',lathe(0,0,[(0,-13),(4,-13),(5,-10),(5,-6),(2,-4),(2,0),(1.4,0),(1.4,-4)]),'clay',{}),
+               ('Collar',merge([band(0,0,-1,2.3,1),band(0,0,-8,5.2,1)]),'brass',trim),
+               ('Source',rivet(0,0,-1,-.5,1.4),liquid,glint)]
+        if prefix:
+            # One raised band for wine, two for mead, visible when upright in VR.
+            bands = [-6.8] if liquid == 'wine' else [-6.8,-9.6]
+            jug.append(('Bands',merge(band(0,0,z,5.12,.68) for z in bands),liquid,glint))
+        model('jug','jug',jug)
+        for slot, old, material in [('dish','herb',herb),('meal','mash',meal)]:
+            model(slot, old,[('Cup',lathe(0,0,[(0,-6),(3,-6),(5,0),(4.5,0),(3,-5),(0,-5)]),'wood',{}),
+                             ('Contents',rivet(0,0,-2,-.8,4),material,{})])
+        model('full','full',ladle+[('Liquid',rivet(0,0,-.5,-.1,2.35),drink,shine)])
+
+    batch('', 'water', 'herb', 'mash', 'elixir', blue, ruby)
+    batch('magicka_', 'wine', 'red_petals', 'briar', 'magicka',
+          {'emissive':(.22,.02,.06)}, {'emissive':(.07,.16,.26),'emit_mult':.8,'gloss':54})
+    batch('stamina_', 'mead', 'thorax', 'antler', 'stamina',
+          {'emissive':(.35,.16,.02)}, {'emissive':(.08,.19,.06),'emit_mult':.9,'gloss':54})

@@ -2,12 +2,17 @@
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 import json
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 TOOL = ROOT / 'development/tools/stage_test_profile.py'
+sys.path.insert(0, str(TOOL.parent))
+from package import VERSION
+
+ARCHIVE = ROOT / 'target/release' / f'TIC-{VERSION}-SE-VR.zip'
 
 
 def run(edition, fixture):
@@ -29,26 +34,74 @@ def run(edition, fixture):
     def invoke(*options, ok=True):
         proc = subprocess.run([*cmd,*options], capture_output=True, text=True)
         assert (proc.returncode == 0) == ok, proc.stderr
+        return proc
 
-    invoke('--trace')
+    # A damaged archive or undeclared payload must fail before profile creation.
+    broken = fixture / 'invalid.zip'
+    with ZipFile(ARCHIVE) as source:
+        files = {name: source.read(name) for name in source.namelist()}
+    se_only = json.loads(files['TIC-manifest.json'])
+    se_only['runtimes'] = ['SkyrimSE 1.7.104']
+    for changes, error in (({'TIC-manifest.json': json.dumps(se_only).encode()}, 'runtime targets'),
+                           ({'SKSE/Plugins/TIC.ini': b'changed'}, 'Unexpected file contents'),
+                           ({'extra.txt': b'unlisted'}, 'unlisted files'),
+                           ({'SKSE/Plugins/tic.ini': b'other case'}, 'Duplicate entries')):
+        with ZipFile(broken, 'w') as archive:
+            for name, data in {**files, **changes}.items():
+                archive.writestr(name, data)
+        proc = invoke('--archive', str(broken), ok=False)
+        assert error in proc.stderr and not output.exists() and not mod.exists()
+    # The manifest alone cannot establish completeness. A missing recipe
+    # texture must be caught even if it is also omitted from the manifest.
+    claimed = dict(files)
+    manifest = json.loads(claimed['TIC-manifest.json'])
+    del claimed['textures/TIC/wine.dds'], manifest['files']['textures/TIC/wine.dds']
+    claimed['TIC-manifest.json'] = json.dumps(manifest).encode()
+    with ZipFile(broken, 'w') as archive:
+        for name, data in claimed.items():
+            archive.writestr(name, data)
+    proc = invoke('--archive', str(broken), ok=False)
+    assert 'archive layout' in proc.stderr and not output.exists() and not mod.exists()
+    broken.unlink()
+    invoke('--trace', '--archive', str(ARCHIVE))
     assert all(p.read_bytes()==data for p,data in before.items())
     assert not list(output.rglob('*.ess')) and not list(output.rglob('*.skse'))
     assert (output/'plugins.txt').read_bytes()==(template/'plugins.txt').read_bytes()
     assert (output/'modlist.txt').read_text(encoding='utf-8-sig').splitlines() == [
         '# order', '+'+mod.name, '+Test platform', '-Optional', '+Base']
     assert (mod/'SKSE/Plugins/TIC.ini').read_text().count('Trace=1')==1
+    if edition == 'VR':
+        invoke('--trace', '--left-handed')
+        assert 'LeftHanded=1' in (mod/'SKSE/Plugins/TIC.ini').read_text()
+    else:
+        invoke('--left-handed', ok=False)
+        assert 'LeftHanded=0' in (mod/'SKSE/Plugins/TIC.ini').read_text()
     invoke()
+    assert 'LeftHanded=0' in (mod/'SKSE/Plugins/TIC.ini').read_text()
     assert 'Trace=1' not in (mod/'SKSE/Plugins/TIC.ini').read_text()
     for key,digest in json.loads((mod/'TIC-manifest.json').read_text())['files'].items():
         assert key.startswith(('SKSE/', 'meshes/', 'textures/'))
         assert sha256((mod/key).read_bytes()).hexdigest()==digest
+        assert (mod / key).read_bytes() == files[key]
 
     settings = output / 'settings.ini'
     previous = settings.read_bytes()
-    settings.write_text('[General]\nLocalSaves=false\nLocalSettings=true\n')
-    invoke('--trace', ok=False)
-    assert 'Trace=1' not in (mod/'SKSE/Plugins/TIC.ini').read_text()
+    for lines in ('[General]\nLocalSaves=false\nLocalSettings=true\n',
+                  '[Other]\nLocalSaves=true\nLocalSettings=true\n',
+                  '[General]\nLocalSaves=true\nLocalSettings=true\nLocalSaves=false\n',
+                  '[DEFAULT]\nLocalSaves=true\n[General]\nLocalSettings=true\n'):
+        settings.write_text(lines)
+        invoke('--trace', ok=False)
+        assert 'Trace=1' not in (mod/'SKSE/Plugins/TIC.ini').read_text()
     settings.write_bytes(previous)
+
+    marker = output / 'tic-owned-profile.txt'
+    previous = marker.read_bytes()
+    marker.write_text('Other fixture')
+    invoke('--trace', ok=False)
+    assert marker.read_text() == 'Other fixture'
+    assert 'Trace=1' not in (mod/'SKSE/Plugins/TIC.ini').read_text()
+    marker.write_bytes(previous)
 
     shared = fixture / 'shared.ini'
     try:
@@ -67,10 +120,12 @@ def run(edition, fixture):
     invoke('--trace', ok=False)
     assert conflict.read_bytes()==b'duplicate'
     assert 'Trace=1' not in (mod/'SKSE/Plugins/TIC.ini').read_text()
-    print(edition, 'profile, priority, isolation and duplicate checks passed')
+    print(edition, 'ZIP validation, profile, priority, isolation and duplicate checks passed')
 
 
 if __name__=='__main__':
+    if not __debug__:
+        raise RuntimeError('Run without -O so staging checks are enabled')
     for runtime in ('SE','VR'):
         with TemporaryDirectory(dir=ROOT / 'target') as temp:
             run(runtime,Path(temp))

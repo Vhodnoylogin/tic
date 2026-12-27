@@ -1,6 +1,8 @@
 #include "tic/Workshop.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <type_traits>
 
 namespace tic
 {
@@ -51,9 +53,34 @@ float StrokeOffset(float previousSeconds, float currentSeconds)
     return -1.5F + 9.5F * std::abs(1 - std::clamp(currentSeconds / contact, 0.0F, 2.0F));
 }
 
+bool Brewing::RestoreRecord(std::uint32_t version, std::span<const std::byte> bytes)
+{
+    static_assert(std::is_trivially_copyable_v<Batch> && offsetof(Batch, formula) == 40 && sizeof(Batch) == 44);
+    if (!((version == 1 && bytes.size() == offsetof(Batch, formula)) ||
+          (version == recordVersion && bytes.size() == sizeof(Batch))))
+    {
+        return false;
+    }
+    Batch saved{};
+    std::memcpy(&saved, bytes.data(), bytes.size());
+    return Restore(saved);
+}
+
+bool Brewing::CycleFormula()
+{
+    if (batch_.step != Step::Base || batch_.volume != 0)
+    {
+        return false;
+    }
+    const auto next = static_cast<std::uint32_t>(batch_.formula) + 1;
+    batch_.formula = static_cast<Formula>(next % static_cast<std::uint32_t>(Formula::Count));
+    Interrupt();
+    return true;
+}
+
 bool Brewing::Restore(const Batch& b)
 {
-    if (b.step > Step::Done || b.slices > 4 || b.pounds > 4 || b.distilled > 1 || !Fraction(b.volume) ||
+    if (b.formula >= Formula::Count || b.step > Step::Done || b.slices > 4 || b.pounds > 4 || b.distilled > 1 || !Fraction(b.volume) ||
         !Fraction(b.transfer) || !Fraction(b.heat) || !Fraction(b.scorch) || !(std::abs(b.winding) <= 2 * fullTurn) ||
         !(b.time >= 0 && b.time <= 6))
     {
@@ -80,10 +107,8 @@ bool Brewing::Restore(const Batch& b)
     {
         return false;
     }
-    const float duration = b.step == Step::Scoop    ? 0.35F
-                           : b.step == Step::Filter ? 2.0F
-                           : b.step == Step::Distil ? 5.5F
-                                                    : 0.0F;
+    const bool collecting = b.step == Step::Filter || b.step == Step::Distil;
+    const float duration = collecting ? CollectionTime(b.distilled != 0) : b.step == Step::Scoop ? 0.35F : 0.0F;
     if (duration ? b.time >= duration : b.time != 0)
     {
         return false;
@@ -109,6 +134,22 @@ float Brewing::LiquidZ() const
     const auto& b = batch_;
     return 3 + 7 * b.volume - (b.step >= Step::Decant ? 2.0F : 0.0F);
 }
+Collection Brewing::Levels() const
+{
+    const auto& b = batch_;
+    if (b.step == Step::Decant)
+    {
+        return {b.transfer, 0};
+    }
+    if (b.step != Step::Filter && b.step != Step::Distil)
+    {
+        return {};
+    }
+    // Give the copper coil time to prime before the first drops reach the cup.
+    const float delay = b.distilled ? 1.0F : 0.12F;
+    const float fill = std::clamp((b.time - delay) / (CollectionTime(b.distilled != 0) - delay), 0.0F, 1.0F);
+    return {1 - fill, fill};
+}
 float Brewing::Quality() const
 {
     return 100 * (1 - batch_.scorch);
@@ -119,11 +160,8 @@ Product Brewing::Result() const
     {
         return Product::None;
     }
-    if (batch_.distilled)
-    {
-        return Quality() >= 80 ? Product::StrongFortify : Product::Fortify;
-    }
-    return Quality() >= 80 ? Product::StrongHeal : Product::Heal;
+    const auto index = (batch_.distilled ? 2 : 0) + (Quality() >= 80 ? 1 : 0);
+    return FormulaFor(batch_.formula).bottles[index].product;
 }
 Vec3 Brewing::Target() const
 {
@@ -137,9 +175,7 @@ Vec3 Brewing::Target() const
         return {7, 0, LiquidZ()};
     case Step::Decant:
     case Step::Filter:
-        return sieve;
     case Step::Distil:
-        return still;
     case Step::Done:
         return batch_.distilled ? still : sieve;
     default:
@@ -299,7 +335,7 @@ Cue Brewing::Update(Utensil tool, float dt)
     case Step::Filter:
     case Step::Distil:
         b.time += dt;
-        if (b.time >= (b.distilled ? 5.5F : 2.0F))
+        if (b.time >= CollectionTime(b.distilled != 0))
         {
             Next(Step::Done);
             return Cue::Ready;

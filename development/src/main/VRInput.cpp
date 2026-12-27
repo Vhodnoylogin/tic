@@ -1,10 +1,95 @@
 #include "tic/VRInput.h"
+#include <SKSE/SKSE.h>
 #include <Windows.h>
 #include <algorithm>
 #include <cmath>
 
 namespace tic
 {
+// Public VRIK plugin API revision 1, through restoreFingers. Only these
+// declarations describe the ABI. The implementation and lifetime belong to VRIK.
+class VrikInterface
+{
+  public:
+    using Callback = void (*)(int);
+    virtual unsigned getBuildNumber() = 0;
+    virtual double getSettingDouble(const char*) = 0;
+    virtual void setSettingDouble(const char*, double) = 0;
+    virtual void getSettingString(const char*, char*, std::size_t) = 0;
+    virtual void setSettingString(const char*, const char*) = 0;
+    virtual void saveSettings() = 0;
+    virtual void restoreSettings() = 0;
+    virtual void addGestureAction(Callback, const char*) = 0;
+    virtual void beginGestureProfile() = 0;
+    virtual void setProfileAction(int, Callback) = 0;
+    virtual void endGestureProfile() = 0;
+    virtual float getFingerPos(bool, int) = 0;
+    virtual void setFingerRange(bool left, float, float, float, float, float, float, float, float, float, float) = 0;
+    virtual void restoreFingers(bool left) = 0;
+
+  protected:
+    ~VrikInterface() = default;
+};
+
+void ToolHands::Connect()
+{
+    // The interface cannot arbitrate competing finger overrides.
+    if (!GetModuleHandleW(L"VRIK.dll") || GetModuleHandleW(L"higgs_vr.dll") || GetModuleHandleW(L"BodySlots.dll"))
+    {
+        return;
+    }
+    struct Request
+    {
+        void* (*query)(unsigned){};
+    } request;
+    const auto* messages = SKSE::GetMessagingInterface();
+    if (!messages || !messages->Dispatch(0xF2AFAEE6, &request, sizeof(request), "VRIK") || !request.query)
+    {
+        return;
+    }
+    auto* api = static_cast<VrikInterface*>(request.query(1));
+    if (api && api->getBuildNumber() >= 80700)
+    {
+        api_ = api;
+        SKSE::log::info("TIC VRIK tool grip available build={}", api_->getBuildNumber());
+    }
+}
+
+void ToolHands::Present(Station station, Step step, bool finishedBlade, bool leftHanded)
+{
+    if (!api_)
+    {
+        return;
+    }
+    for (bool left : {false, true})
+    {
+        auto& previous = applied_[left];
+        const auto pose = FingersFor(station, step, finishedBlade, left == leftHanded);
+        if (pose == previous)
+        {
+            continue;
+        }
+        // Ranges allow some natural movement. Order is thumb through little finger.
+        switch (pose)
+        {
+        case FingerPose::Free:
+            api_->restoreFingers(left);
+            break;
+        case FingerPose::Handle:
+            api_->setFingerRange(left, .22F, .34F, .23F, .32F, .16F, .24F, .15F, .23F, .14F, .22F);
+            break;
+        case FingerPose::Tongs:
+            api_->setFingerRange(left, .28F, .39F, .33F, .45F, .26F, .37F, .24F, .36F, .23F, .34F);
+            break;
+        case FingerPose::Vessel:
+            api_->setFingerRange(left, .42F, .54F, .54F, .66F, .51F, .62F, .48F, .60F, .43F, .56F);
+            break;
+        }
+        previous = pose;
+        SKSE::log::debug("TIC fingers hand={} pose={}", left ? 'L' : 'R', int(pose));
+    }
+}
+
 Vec3 Vector(RE::NiPoint3 p)
 {
     return {p.x, p.y, p.z};

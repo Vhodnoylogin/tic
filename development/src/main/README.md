@@ -44,7 +44,9 @@ To **discard unfinished work** at the current station, hold both triggers
    trigger or Block + Jump to flip the stock. On desktop Jump alone rotates it.
 4. The hammer trigger or Activate selects an iron dagger or sword before
    quenching. Previous work counts. Cover both faces and meet the displayed
-   Fit target. If the zones are full, try working the gaps between blows.
+   Fit target. If all six zones are full but Fit is low, strike between
+   the blue marks. Slide the marked section over the anvil first.
+   A deep dent cannot be repaired by hitting it again.
 5. Reheat the piece and lower it into the bath opposite the coals. Hold
    it fully submerged for 0.8 seconds. In VR lower the tongs a little more
    if the dip prompt persists. Lift the blade with the tongs to inspect
@@ -52,24 +54,39 @@ To **discard unfinished work** at the current station, hold both triggers
 
 ## Brew a potion
 
-The station supplies the water. Follow the amber ring. In VR tilt the mouth
-of the container over the opening. On desktop aim with the mouse and hold
-Attack to tip a container or lower the ladle. Tools change automatically.
+Choose the recipe before pouring. On desktop press Activate (normally E).
+In VR keep the jug upright and tap the trigger of the hand holding it.
+Each press cycles through water, wine and Nord mead. The first drop locks
+the recipe. To change it, discard the batch and open the station again.
+At the empty pot and on the finished item, the HUD lists any missing
+materials. You can still practise the whole recipe without them.
 
-1. Fill the pot with water. A stream outside the rim won't count.
-2. Make four separate cuts at the marked flowers. Lift the knife between cuts.
+| Base | Cut on the board | Crush in the mortar | Attribute |
+| --- | --- | --- | --- |
+| Water, supplied | Blue mountain flower | Wheat | Health |
+| Wine, one raised band | Red mountain flower | Briar heart | Magicka |
+| Nord mead, two raised bands | Torchbug thorax | Large antlers | Stamina |
+
+Follow the amber ring. In VR tilt the spout over the opening. On desktop aim
+with the mouse and hold Attack to tip a container or lower the ladle.
+Tools change automatically.
+
+1. Fill the pot with the selected base. A stream outside the rim won't count.
+2. Make four separate cuts at the four marks on the board. Lift the knife between cuts.
    On desktop tap Attack for each stroke.
-3. Tilt the cup of cut petals into the cauldron.
-4. Pound the wheat in the mortar four times. Tip the ground wheat into the pot.
+3. Tip the chopped ingredient into the cauldron.
+4. Pound the second ingredient four times. Tip the powder into the pot.
 5. Stir just below the surface in two full circles in one direction. On
    desktop hold Attack and trace the circles with the mouse. Keep away from
    the centre and rim. Wait for at least 50% heat. Prolonged boiling
    lowers the quality.
 6. Dip the ladle upright into the liquid. On desktop release Attack after filling.
-   Pour into the left filter for Restore Health or the right still for Fortify
-   Health. Finish pouring into the same receiver.
+   Use the left filter to restore the chosen attribute or the right still to
+   fortify it. Finish pouring into the same receiver.
 7. Wait two seconds to strain or 5.5 seconds to distil. Quality of 80 or more
-   gives a second-tier potion.
+   gives a second-tier potion. Watch the cup fill below the funnel. The
+   copper coil takes a second to begin dripping. The sealed bottle appears
+   at the front of the bench on the chosen side.
 
 ## Collect the result
 
@@ -81,7 +98,12 @@ spending ingredients. If materials are missing you can leave and return later.
 | --- | --- |
 | Iron dagger | One iron ingot and one leather strip |
 | Iron sword | Two iron ingots and one leather strip |
-| Either potion | One blue mountain flower and one wheat |
+| Potion | One of each listed ingredient, plus the wine or mead if used |
+
+Both ordinary Wine records work. Alto Wine and other meads are separate
+items. If any item is missing, the full bottle and ingredients are retained.
+TIC reads 0.2.0 batches as water recipes. Keep a paired save from before
+the upgrade if you plan to return to 0.2.0.
 
 Results are standard Skyrim items. Each station saves progress in the SKSE
 co-save alongside the game save. Keep the pair together. Re-enter after loading.
@@ -93,4 +115,7 @@ Edit `SKSE/Plugins/TIC.ini`, then restart the game. `Russian=1` in
 the hammer and utensils in the left hand and swaps the fire and bath.
 `HeightBelowEyes` increases as you lower the table. Adjust `Distance` for reach
 or `PitchDegrees` for controller angle. Use `Haptics=0` to disable feedback.
+With VRIK build 80700 or newer, TIC temporarily curls the fingers holding a
+visible tool. Set `ToolGrip=0` to leave hand poses to another mod. TIC skips
+finger changes automatically when HIGGS or BodySlots is loaded. VRIK is optional.
 If another mod uses both grips, set `Gestures=0` and use F7 or F8 instead.

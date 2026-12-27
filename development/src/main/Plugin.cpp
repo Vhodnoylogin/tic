@@ -153,6 +153,10 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
             log->set_level(spdlog::level::debug);
         }
         haptics_ = setting("VR", "Haptics", 1, 0, 1) != 0;
+        if (headset_ && setting("VR", "ToolGrip", 1, 0, 1))
+        {
+            hands_.Connect();
+        }
         if (auto* input = RE::BSInputDeviceManager::GetSingleton())
         {
             input->AddEventSink(this);
@@ -277,7 +281,7 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
         }
         else if (kind == Station::Alchemy && pot_.State().step == Step::Base)
         {
-            Notify(labels_.Pick("TIC: pour the water over the cauldron.", "Налейте воду в котёл."));
+            Notify(labels_.Pick("TIC: pour the base into the cauldron.", "Налейте основу в котёл."));
         }
     }
 
@@ -509,6 +513,8 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
                                 lastTool_.tip.x, lastTool_.tip.y, lastTool_.tip.z, lastTool_.tilt);
             }
         }
+        const bool cycle = headset_ ? primary_ && !previousPrimary_ : cycleRequested_ && !primary_ && !secondary_;
+        cycleRequested_ = false;
         const auto result = Result();
         const auto intent = finish_.Update(primary_, secondary_, result != Product::None, dt);
         if (intent == Intent::Clear || intent == Intent::Craft || intent == Intent::Practice)
@@ -548,7 +554,7 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
         }
         else if (result == Product::None)
         {
-            Alchemy(dt);
+            Alchemy(dt, cycle);
         }
         else if (station_ == Station::Forge)
         {
@@ -560,15 +566,33 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
         }
         previousPrimary_ = primary_;
         previousSecondary_ = secondary_;
+        if (headset_)
+        {
+            hands_.Present(station_, pot_.State().step, forge_.work.quenched != 0, leftHand_);
+        }
         scene_.Present(dt);
         if ((hudTime_ += dt) >= 0.2F)
         {
+            // Refresh only while a price is visible. Selection, menus and a failed
+            // confirmation invalidate the preview. Exchange never trusts this cache.
+            auto offered = Result();
+            if (station_ == Station::Alchemy && pot_.State().step == Step::Base && !pot_.State().volume)
+            {
+                offered = FormulaFor(pot_.State().formula).bottles.front().product;
+            }
+            if (offered != Product::None &&
+                (offered != priced_ || now - checked_ >= std::chrono::seconds(2)))
+            {
+                payment_ = CheckSupplies(offered);
+                checked_ = now;
+            }
+            priced_ = offered;
             auto text = station_ == Station::Forge
                             ? labels_.ForgeHint(forge_, model_, pose_, fireX_, headset_, leftHand_)
-                            : labels_.BrewHint(pot_, headset_);
+                            : labels_.BrewHint(pot_, headset_, payment_);
             if (Result() != Product::None)
             {
-                text += labels_.ResultHint(Result(), headset_);
+                text += labels_.ResultHint(Result(), headset_, payment_);
             }
             else if (headset_ && gestures_)
             {
@@ -655,6 +679,10 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
                         }
                     }
                 }
+                if (station_ == Station::Alchemy && action(names->activate) && button->IsDown())
+                {
+                    cycleRequested_ = true;
+                }
                 if (station_ != Station::Forge || Result() != Product::None)
                 {
                     continue;
@@ -694,17 +722,17 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
 
     void Save(SKSE::SerializationInterface* serial)
     {
-        const auto write = [&](std::uint32_t id, const auto& value)
+        const auto write = [&](std::uint32_t id, const auto& value, std::uint32_t version = 1)
         {
             static_assert(std::is_trivially_copyable_v<std::decay_t<decltype(value)>>);
-            if (!serial->WriteRecord(id, 1, &value, sizeof(value)))
+            if (!serial->WriteRecord(id, version, &value, sizeof(value)))
             {
                 SKSE::log::error("TIC save failed {:08X}", id);
             }
         };
         write(kSaveID, model_.GetState());
         write(kWorkID, forge_.work);
-        write(kBrewID, pot_.State());
+        write(kBrewID, pot_.State(), Brewing::recordVersion);
     }
     void Load(SKSE::SerializationInterface* serial)
     {
@@ -712,10 +740,19 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
         std::uint32_t type{}, version{}, size{};
         ForgeState state{};
         Work work{};
-        Batch batch{};
-        bool stock = false, progress = false, brew = false;
+        bool stock = false, progress = false;
         while (serial->GetNextRecordInfo(type, version, size))
         {
+            if (type == kBrewID)
+            {
+                std::array<std::byte, sizeof(Batch)> bytes{};
+                if (size > bytes.size() || serial->ReadRecordData(bytes.data(), size) != size ||
+                    !pot_.RestoreRecord(version, std::span(bytes).first(size)))
+                {
+                    SKSE::log::warn("Rejected invalid TIC batch v{} size={}", version, size);
+                }
+                continue;
+            }
             if (version != 1)
             {
                 continue;
@@ -730,10 +767,6 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
             {
                 progress = read(work);
             }
-            if (type == kBrewID)
-            {
-                brew = read(batch);
-            }
         }
         if (stock && model_.SetState(state) && progress && work.hotHits <= state.strikeCount)
         {
@@ -742,11 +775,8 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
                 forge_ = {};
             }
         }
-        if (brew && !pot_.Restore(batch))
-        {
-            SKSE::log::warn("Rejected invalid TIC batch");
-        }
-        SKSE::log::info("TIC loaded: hits={}, brewStep={}", model_.GetState().strikeCount, int(pot_.State().step));
+        SKSE::log::info("TIC loaded: hits={}, brewStep={}, formula={}", model_.GetState().strikeCount,
+                        int(pot_.State().step), int(pot_.State().formula));
     }
 
   private:
@@ -754,12 +784,14 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
     Product Result() const { return station_ == Station::Alchemy ? pot_.Result() : forge_.Result(); }
     void Interrupt()
     {
+        hands_.Release();
+        priced_ = Product::None;
         entry_.Interrupt();
         forge_.Interrupt();
         swing_.Interrupt();
         pot_.Interrupt();
         aim_.reset();
-        primary_ = secondary_ = false;
+        primary_ = secondary_ = cycleRequested_ = false;
         previousPrimary_ = previousSecondary_ = true;
         moving_.fill(false);
         stickX_ = stickY_ = 0;
@@ -772,8 +804,9 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
         {
             if (!Exchange(result))
             {
-                Notify(
-                    labels_.Pick("TIC: check materials. Result retained.", "Проверьте материалы. Результат сохранён."));
+                priced_ = Product::None;
+                hudTime_ = 1;
+                Notify(labels_.Pick("TIC: no exchange. Item retained.", "Обмен не состоялся. Предмет сохранён."));
                 return;
             }
             scene_.Sound(station_ == Station::Forge ? 0x10C646 : 0xC8C74, {});
@@ -933,6 +966,8 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
             sum += t;
         }
         scene_.stock.SetHeat(sum / kSectionCount);
+        scene_.MarkGap(pose_, OnAnvil(pose_.base) && pose_.base.z <= .25F ? forge_.Gap(model_.GetState())
+                                                                         : std::nullopt);
         return true;
     }
 
@@ -1086,11 +1121,29 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
         return WorkingTip(pot_.State().step, hand);
     }
 
-    void Alchemy(float dt)
+    void Alchemy(float dt, bool cycle)
     {
         const auto old = pot_.State().step;
         RE::NiMatrix3 rotation{};
         auto tool = headset_ ? HandTool(rotation) : DesktopTool(dt, rotation);
+        // Change the jug only while upright, before any liquid has entered the pot.
+        if (cycle && tool.tilt < 0.4F && pot_.CycleFormula())
+        {
+            const auto anchor = scene_.root->world;
+            Scene::Node parent(scene_.root->parent);
+            if (!scene_.Open(Station::Alchemy, parent.get(), anchor, model_, forge_.Result(), pot_, fireX_))
+            {
+                Stop();
+                Notify(labels_.Pick("TIC: check the recipe models.", "Проверьте модели ингредиентов TIC."));
+                return;
+            }
+            SKSE::log::info("TIC selected formula={}", int(pot_.State().formula));
+            hudTime_ = 1;
+            if (headset_ && haptics_)
+            {
+                vr_.Pulse(leftHand_, 550);
+            }
+        }
         const auto cue = pot_.Update(tool, dt);
         const auto step = pot_.State().step;
         if (step != old)
@@ -1121,6 +1174,7 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
     float returnTime_{1};
     Brewing pot_;
     VRInput vr_;
+    ToolHands hands_;
     EntryGesture entry_;
     Swing swing_;
     RE::NiPoint3 origin_{}, previousAngle_{};
@@ -1132,7 +1186,7 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
     float yaw_{}, stickX_{}, stickY_{}, hudTime_{}, animation_{-1}, trackingLost_{};
     float pitch_{}, drop_{}, reach_{}, fireX_{-46}, placementDelay_{};
     bool primary_{}, secondary_{}, previousPrimary_{}, previousSecondary_{};
-    bool trace_{};
+    bool trace_{}, cycleRequested_{};
     int centerFrames_{};
     float traceTime_{};
     bool inspectPending_{};
@@ -1140,7 +1194,9 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
     FinishInput finish_;
     Labels labels_;
     bool headset_{}, gestures_{}, haptics_{}, leftHand_{};
-    Clock::time_point lastTick_{Clock::now()};
+    Product priced_{};
+    std::optional<Payment> payment_;
+    Clock::time_point lastTick_{Clock::now()}, checked_{};
 };
 
 // SKSE plugins live for the process lifetime; callbacks and queued tasks retain this owner.
@@ -1196,7 +1252,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
 extern "C" __declspec(dllexport) constinit SKSE::PluginVersionData SKSEPlugin_Version = []
 {
     SKSE::PluginVersionData version;
-    version.PluginVersion({0, 2, 0, 0});
+    version.PluginVersion({0, 3, 0, 0});
     version.PluginName("TIC");
     version.AuthorName("TIC contributors");
     version.versionIndependenceEx = SKSE::PluginVersionData::kVersionIndependentEx_AddressLibraryV5 |
@@ -1257,7 +1313,7 @@ extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface*
         serial->SetSaveCallback([](auto* data) { session->Save(data); });
         serial->SetLoadCallback([](auto* data) { session->Load(data); });
         serial->SetRevertCallback([](auto*) { session->Reset(); });
-        SKSE::log::info("TIC 0.2 alpha loaded for {}", skse->RuntimeVersion().string());
+        SKSE::log::info("TIC 0.3 alpha loaded for {}", skse->RuntimeVersion().string());
         return SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
     }
     catch (const std::exception& error)
