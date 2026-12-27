@@ -66,11 +66,20 @@ radius of each vessel on a vertical cross-section at 100 fill levels. A
 outer wall across its full thickness. The test includes a conservative
 allowance for the relative rotation of polygonal walls and liquid.
 It also checks the two cup bores and casts rays from the QASmoke eye and
-nominal virtual headset positions to
-the two sides of each bottle body, brass seal and cork on both sides of the
-bench. The previous right-hand location must be obscured by the mortar in
+nominal virtual headset positions to the two sides of each bottle body,
+brass seal and cork on both sides of the bench. The previous right-hand location must be obscured by the mortar in
 the desktop fixture. These geometric checks exclude lighting, culling,
 hands and camera field of view. Use an in-game frame to check rendering.
+
+The two billets share a fixed vertex order. An oblique UV projection puts
+the top face on the XY axes and offsets both coordinates by the depth
+divided by √2. This leaves texture area on all four edges without adding a
+vertex to the simulation. The barrel and hammer handle use cylindrical
+coordinates for the wood, with a split at the end of each rotation so the
+grain follows the length of the staves and shaft. The generator reloads
+each NIF after quantization. It rejects missing or non-finite surface
+attributes, triangles with zero texture area and faces that collapse or
+point away from their vertex normals.
 
 The forge gap marker consists of two emissive blue chevrons in `gap.nif`.
 Its centre is left open for the aiming reticle and hammer head.

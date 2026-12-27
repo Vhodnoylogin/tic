@@ -253,6 +253,25 @@ class PlaybackTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read()
 
+    def test_blank_capture(self):
+        width, height = 32, 24
+        pixels = bytearray(width * height * 4)
+        size = f'{width}x{height}'
+        for y in range(height):
+            for x in range(width):
+                i = 4 * (y*width + x)
+                pixels[i + 3] = (x*y) % 256
+                if x < 2 or y < 2 or x >= width - 2 or y >= height - 2:
+                    pixels[i:i+3] = b'win'
+        self.assertFalse(frames.has_picture(pixels, size))
+        self.assertFalse(frames.has_picture(bytes([75, 34, 0, 255]) * (width * height), size))
+        for channel in range(3):
+            sample = pixels.copy()
+            sample[4 * (12*width + 16) + channel] = 1
+            self.assertTrue(frames.has_picture(sample, size))
+        with self.assertRaises(ValueError):
+            frames.has_picture(pixels[:-1], size)
+
     def test_frame_capture_intervals(self):
         frames.validate_intervals([(0, 1), (3, 3)], 4, True)
         frames.validate_intervals([(i, i) for i in range(19)], 19, False)

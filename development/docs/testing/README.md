@@ -171,8 +171,9 @@ Inspect a failed contact in the sampled poses and the game log before changing
 the test trajectory.
 
 For image checks, inspect the game client separately from the window frame.
-A black RGB area with a visible border does not establish visibility of the
-station. The local SE buffer readback in the [alpha report](0.2.0-alpha.md)
+The observer skips samples with a uniform central RGB region, even when
+the border and alpha channel vary. A nonuniform frame still needs a visual
+check for station placement and legibility. The local SE buffer readback in the [alpha report](0.2.0-alpha.md)
 is a separate diagnostic and is unnecessary for replay.
 
 ### Optional frame observations
@@ -193,6 +194,9 @@ mod after checking for other providers. With no `--window-frames`, the script
 requests individual frames under `target/test-frames/<pid>-<birth>`. The probe
 only handles unpaused SE 1.7.104 in QASmoke with TIC and DevBench loaded.
 It reads the game swap chain on demand, without modifying rendering settings.
+Its buffer holds up to 1,920 × 1,080 pixels. Request at most 18 samples
+in the first three minutes after data load. The observer's queue allowance
+does not extend this in-game sample window.
 Keep the probe out of the shipping ZIP and ordinary game profiles. Remove it
 in the next setup slot after diagnostic runs. Remove the matched sample
 directory with the finished attempt. Never fall back to native screenshots.

@@ -13,25 +13,32 @@ def merge(parts):
     return verts, norms, tris
 
 
-def lathe(x, y, profile, sides=32):
+def lathe(x, y, profile, sides=32, *, wood_repeats=0):
     # Walk the outside from foot to lip, then the inside back down to the floor.
     # Separate seams keep a sharp rim. Zero-radius endpoints are centre fans.
-    v, n, t = [], [], []
+    v, n, t, uvs = [], [], [], []
     for (r0,z0),(r1,z1) in zip(profile,profile[1:]):
         dr, dz = r1-r0, z1-z0
         h = hypot(dr,dz)
         start = len(v)
-        for j in range(sides):
-            a = tau*j/sides
+        # Run the grain along the shaft or staves. Duplicate only the
+        # closing pair on each wall so the last segment ends at a full turn.
+        wrap = bool(wood_repeats and r0 and r1 and dz)
+        for j in range(sides + int(wrap)):
+            a = tau*(j % sides)/sides
             for r,z in ((r0,z0),(r1,z1)):
                 v.append((x+r*cos(a),y+r*sin(a),z))
                 n.append((dz*cos(a)/h,dz*sin(a)/h,-dr/h))
-            i, k = start+2*j, start+2*((j+1)%sides)
+                if wood_repeats:
+                    uvs.append((z/26, wood_repeats*j/sides) if wrap else (v[-1][0]/26, v[-1][1]/26))
+            if j == sides:
+                break
+            i, k = start+2*j, start+2*(j+1 if wrap else (j+1)%sides)
             if r0:
                 t.append((i,k,i+1))
             if r1:
                 t.append((k,k+1,i+1))
-    return v,n,t
+    return (v, n, t, uvs) if wood_repeats else (v, n, t)
 
 
 def rod(a,b,r,sides=10):
@@ -100,7 +107,7 @@ def build_smithy(build, box, rivet, horn):
     build("hammer.nif",[
         ("TICHammerHead",head,"metal",{}),
         ("TICHammerHandle",lathe(0,0,[(0,-27),(1.7,-27),(1.5,-25),(1.2,-13),
-                                      (1.5,-6),(1.45,4.4),(0,4.4)],12),"wood",{"gloss":8}),
+                                      (1.5,-6),(1.45,4.4),(0,4.4)],12,wood_repeats=1),"wood",{"gloss":8}),
         ("Grip",merge(band(0,0,-25+i*1.2,1.63,1.08,.36) for i in range(9)),"clay",{"gloss":6}),
         ("Ferrules",merge([band(0,0,-26,1.8,1),band(0,0,-14.6,1.68,.8),band(0,0,-6,1.75,1.7)]),"brass",{}),
     ])
@@ -158,7 +165,7 @@ def generate(build, box, rivet, dds, textures, noise):
     ruby={'emissive':(.26,.07,.05),'emit_mult':.8,'gloss':54}
     blue={'emissive':(0.08,0.19,0.22)}
     build('trough.nif',[
-        ('Staves',lathe(0,0,[(0,-114),(17.6,-114),(17.6,-55),(18,-55),(21,4),(19,4),(17,-45),(0,-45)],20),'wood',{}),
+        ('Staves',lathe(0,0,[(0,-114),(17.6,-114),(17.6,-55),(18,-55),(21,4),(19,4),(17,-45),(0,-45)],20,wood_repeats=5),'wood',{}),
         ('Hoops',merge([band(0,0,1,21.5,2,1),band(0,0,-40,19.5,2,1),band(0,0,-56,18.4,2,1),band(0,0,-65,18.1,2,1)]),'iron',{}),
         ('Brine',rivet(0,0,-1,3.45,18.7,32),'water',blue)])
     build("ripple.nif",[("Ripple",band(0,0,0,1,.014,.055),"water",{"emissive":(.4,.7,.8),"gloss":18})])

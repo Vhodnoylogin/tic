@@ -93,6 +93,25 @@ def window(tool, job, image, pid, created, index, size):
     return raw, size, 'bgra'
 
 
+def has_picture(pixels, size):
+    """Reject flat client areas even if the frame border or alpha channel changes."""
+    width, height = map(int, size.split('x'))
+    if width < 4 or height < 4 or len(pixels) != width * height * 4:
+        raise ValueError('Incorrect packed frame dimensions')
+    # The monochrome interior of a blank WGC capture can be surrounded by
+    # a real window frame. Ignore that border and the fourth byte in each pixel.
+    left, right = width // 8, width - width // 8
+    top, bottom = height // 8, height - height // 8
+    first = 4 * (top*width + left)
+    for y in range(top, bottom):
+        begin, end = 4 * (y*width + left), 4 * (y*width + right)
+        for channel in range(3):
+            row = pixels[begin + channel:end:4]
+            if row.count(pixels[first + channel]) != right - left:
+                return True
+    return False
+
+
 def validate_intervals(intervals, steps, probe_mode):
     if not intervals or (probe_mode and len(intervals) > 18):
         raise ValueError('Use at most 18 QASmoke requests per process')
@@ -148,9 +167,13 @@ def watch(args):
         if not after or after[:3] != owner or not current[3] <= after[3] <= high:
             print('Unconfirmed interval', low, high, flush=True)
             continue
+        pixels = raw.read_bytes()
+        if not has_picture(pixels, size):
+            print('Blank client area', low, high, flush=True)
+            continue
         with (job / f'frame-{low}.json').open('x', encoding='utf-8') as file:
             json.dump(dict(run=run, start=current[3], end=after[3], path=str(raw), size=size,
-                           layout=layout, sha256=sha256(raw.read_bytes()).hexdigest()), file)
+                           layout=layout, sha256=sha256(pixels).hexdigest()), file)
         print(run, current[3], after[3], layout, size, flush=True)
 
 

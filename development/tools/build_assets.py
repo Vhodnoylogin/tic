@@ -228,10 +228,32 @@ def convert_dynamic(path: Path):
     path.write_bytes(new_raw)
 
 
+def validate_surface(shape, filename):
+    """Check the serialized surface, including packed normals and half-precision UVs."""
+    points, normals, uvs = list(shape.verts), list(shape.normals), list(shape.uvs)
+    label = f"{filename}, {shape.name}"
+    if not len(points) == len(normals) == len(uvs) or not all(
+            math.isfinite(c) for field in (points, normals, uvs) for vector in field for c in vector):
+        raise RuntimeError(f"Invalid surface data in {label}")
+    for i, j, k in shape.tris:
+        a, b, c = uvs[i], uvs[j], uvs[k]
+        area = (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])
+        if area == 0:
+            raise RuntimeError(f"Flat UV triangle in {label}: {i}, {j}, {k}")
+        # The workshop uses single-sided materials. Each face must have area
+        # and point towards its vertex normals after packing.
+        a, b, c = points[i], points[j], points[k]
+        dx, dy, dz = (v - u for u, v in zip(a, b))
+        ex, ey, ez = (v - u for u, v in zip(a, c))
+        face = (dy*ez - dz*ey, dz*ex - dx*ez, dx*ey - dy*ex)
+        if sum(face[axis] * normals[v][axis] for v in (i, j, k) for axis in range(3)) <= 0:
+            raise RuntimeError(f"Collapsed or reversed face in {label}: {i}, {j}, {k}")
+
+
 def make_shape(pynifly, nifdefs, constants, nif, name, geometry, texture,
                *, dynamic=False, emissive=(0.16, 0.125, 0.09), emit_mult=1.0, gloss=30.0):
     from workshop_materials import LIQUIDS
-    vertices, normals, tris = geometry
+    vertices, normals, tris = geometry[:3]
     props = nifdefs.BSTriShapeBuf()
     props.flags = 14
     props.hasFullPrecision = 1
@@ -240,12 +262,18 @@ def make_shape(pynifly, nifdefs, constants, nif, name, geometry, texture,
     def uv(v, n):
         x, y, z = v
         scale = 26 if texture in ("metal", "wood", "stone", "iron") else 20
+        if name in ("TICBillet", "TICBilletVR"):
+            # The deforming top, sides and bottom share vertices. A single
+            # oblique projection keeps the working face planar, with enough
+            # texture area on both edge directions and no new seam vertices.
+            offset = (3 - z) / math.sqrt(2)
+            return (x + offset)/scale, (y + offset)/scale
         if abs(n[2]) >= max(abs(n[0]), abs(n[1])):
             if texture in LIQUIDS:
                 return .5 + x/22, .5 + y/22
             return x/scale, y/scale
         return (y/scale, z/scale) if abs(n[0]) > abs(n[1]) else (x/scale, z/scale)
-    uvs = [uv(v, n) for v, n in zip(vertices, normals, strict=True)]
+    uvs = geometry[3] if len(geometry) == 4 else [uv(v, n) for v, n in zip(vertices, normals, strict=True)]
     shape = nif.createShapeFromData(name, vertices, tris, uvs, normals, props=props)
     shader = shape.shader.properties
     shader.Shader_Flags_1 = int(constants.ShaderFlags1.ZBUFFER_TEST
@@ -328,6 +356,7 @@ def main():
             if shape.skin_instance_name:
                 raise RuntimeError("Unexpected skin instance: " + filename)
             geometry = specs[len(actual)][1]
+            validate_surface(shape, filename)
             if list(shape.tris) != list(geometry[2]):
                 raise RuntimeError("NIF read-back changed triangle ordering: " + filename)
             if max(abs(a-b) for v,w in zip(shape.verts,geometry[0],strict=True)
