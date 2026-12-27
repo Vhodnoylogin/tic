@@ -40,9 +40,12 @@ def run(edition, fixture):
     broken = fixture / 'invalid.zip'
     with ZipFile(ARCHIVE) as source:
         files = {name: source.read(name) for name in source.namelist()}
-    se_only = json.loads(files['TIC-manifest.json'])
-    se_only['runtimes'] = ['SkyrimSE 1.7.104']
-    for changes, error in (({'TIC-manifest.json': json.dumps(se_only).encode()}, 'runtime targets'),
+    def metadata(**overrides):
+        manifest = json.loads(files['TIC-manifest.json'])
+        return {'TIC-manifest.json': json.dumps({**manifest, **overrides}).encode()}
+
+    for changes, error in ((metadata(runtimes=['SkyrimSE 1.7.104']), 'runtime targets'),
+                           (metadata(version='9.9.9-alpha'), 'Unexpected TIC version'),
                            ({'SKSE/Plugins/TIC.ini': b'changed'}, 'Unexpected file contents'),
                            ({'extra.txt': b'unlisted'}, 'unlisted files'),
                            ({'SKSE/Plugins/tic.ini': b'other case'}, 'Duplicate entries')):
@@ -63,7 +66,18 @@ def run(edition, fixture):
     proc = invoke('--archive', str(broken), ok=False)
     assert 'archive layout' in proc.stderr and not output.exists() and not mod.exists()
     broken.unlink()
+
+    # This is a version-field fixture. Real retained archives use their own pinned SHA.
+    retained = fixture / 'previous-format.zip'
+    with ZipFile(retained, 'w') as archive:
+        for name, data in {**files, **metadata(version='0.3.0-alpha')}.items():
+            archive.writestr(name, data)
+    invoke('--trace', '--archive', str(retained))
+    assert 'version=0.3.0-alpha' in (mod / 'meta.ini').read_text().splitlines()
+    assert json.loads((mod / 'TIC-manifest.json').read_bytes())['version'] == '0.3.0-alpha'
     invoke('--trace', '--archive', str(ARCHIVE))
+    assert f'version={VERSION}' in (mod / 'meta.ini').read_text().splitlines()
+    assert json.loads((mod / 'TIC-manifest.json').read_bytes())['version'] == VERSION
 
     def check_copy(digest, *options, ok=True):
         # This path must work without access to the build directory.

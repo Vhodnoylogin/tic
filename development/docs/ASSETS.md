@@ -7,7 +7,7 @@ Build after exporting the canonical simulation mesh:
 ```powershell
 target\workshop\Release\tic-model-tests.exe --export target\billet-mesh.json
 python -B development/tools/build_assets.py --pynifly '..\..\Tools\morphbench-0.7.1\vendor\io_scene_nifly' --mesh target\billet-mesh.json --out target\assets\Data
-python -B development/src/test/CheckBench.py --pynifly '..\..\Tools\morphbench-0.7.1\vendor\io_scene_nifly'
+python -B development/src/test/CheckBench.py --pynifly '..\..\Tools\morphbench-0.7.1\vendor\io_scene_nifly' --model target\workshop\Release\tic-workshop-tests.exe
 ```
 
 `--pynifly` accepts any complete compatible PyNifly installation. The manifest records
@@ -45,7 +45,12 @@ The billet has 594 vertices and 1184 triangles and uses exactly the simulation m
 ordering. Its bottom is Z=0, X crosses the width and Y runs along its length. The anvil's
 working face is Z=0. The hammer head is centred at the origin and the grip
 extends to Z=-27. Tongs are attached to the billet pivot at (0,-17,1.5).
-Their jaws are rigid. Coals occupy the hearth at Z=0. Brine reaches Z=3.45.
+The rigid jaws extend to stock Y=-9 and grip the shoulders past the narrow
+tang. The pivot stays between the two resting planes when the blade flips.
+Coals occupy the hearth at Z=0. Brine reaches Z=3.45. The elliptical bath
+is longer along Y and shifted 5.2 units toward the far end. The grip side
+stays close while a centred sword fits inside after quenching at Y=28.
+The bath, anvil and hearth retain their original interaction coordinates.
 The stand, brick foundation, barrel and bench legs extend below the usual
 floor height to accommodate VR and desktop placement. Use level ground.
 No ground raycast, Havok collision or light source is attached to the fixtures.
@@ -64,7 +69,16 @@ After a one-second priming delay the coil drips into the cup. The filter uses
 a continuous stream. The sealed bottle sits on the front edge at X ±9 and
 Y −17, clear of the mortar.
 
-CheckBench reads the generated meshes. It measures the inner and outer
+CheckBench reads the generated meshes. It compares the anvil top with the
+strike area and checks the widths of opposing fixtures at overlapping
+heights in either layout. The brine must reach the staves with the ripples
+contained. With `--model`, the test reads contact positions from the compiled
+workshop model and all 33 cross-sections of the initial stock and two
+simulated finished blades. It checks that both jaws reach each profile
+and that each centred blade clears the bath. These samples cover the
+default straight grip at the target, without constraining free hand motion.
+
+At the apothecary the test measures the inner and outer
 radius of each vessel on a vertical cross-section at 100 fill levels. A
 40-sided surface must reach the inner wall at its top and stay inside the
 outer wall across its full thickness. The test includes a conservative

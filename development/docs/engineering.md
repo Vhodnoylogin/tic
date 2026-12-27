@@ -45,7 +45,7 @@ model. Configure once more to include the VR template readback in CTest.
 cmake -S . -B target/workshop
 ctest --test-dir target/workshop -C Release --output-on-failure
 python -B development/tools/package.py
-python -B development/src/test/CheckPackage.py target/release/TIC-0.3.0-alpha-SE-VR.zip target/assets/assets-manifest.json target/workshop/Release/TIC.dll
+python -B development/src/test/CheckPackage.py target/release/TIC-0.3.1-alpha-SE-VR.zip target/assets/assets-manifest.json target/workshop/Release/TIC.dll
 python -B development/src/test/CheckStaging.py
 ```
 
@@ -82,6 +82,22 @@ Zone energy records working-temperature strokes and a cadence bonus. After all s
 Before the first pour, Activate or the rising edge of the upright jug trigger selects a formula. The same table in Workshop.cpp supplies model prefixes, input forms and the four possible outputs per formula. Scene changes the visible models at the existing anchor. No world references or ingredients are created during preparation. Exchange checks all required inventory counts at collection, including one of the two ordinary Wine forms or one Nord Mead. It verifies removal before delivery and requests a refund of a detected shortfall if the exchange fails.
 
 A base pour is gated by spout height, tilt and radial distance. Four raised cutting strokes, transfer of pieces, four pestle strokes and a second transfer precede stirring. Signed angular travel in a submerged annulus cancels reverse strokes. Simmering and time at full heat affect readiness and quality. A filled ladle commits to the first funnel it pours into. Draining and distilling use different completion times and vanilla potion families. The three recipes use the same hand motions. The filter restores the selected attribute and the still fortifies it. At quality 80 and above the bottle is tier II.
+
+## Confirmation and hand selection
+
+The VR setting `LeftHanded` assigns the hammer, brewing tools and take action
+to one physical controller. The other moves the tongs, flips stock and chooses
+practice. The forge mirrors the fire and bath. The board, mortar, filter and
+still keep their physical positions. Station entry always uses relative hand
+height, independently of tool preference.
+
+The finished item requires a fresh press after both controls are released.
+A hold shows the next action and advances in 10 percent steps through 90.
+At the start of a new choice the plugin refreshes the displayed payment.
+The HUD normally samples stock at most once per two seconds while a price
+is visible. Exchange reads the inventory again. A two-trigger reset cancels
+a pending choice. Breaking that chord cannot accept the item until both
+controls have been released. Partial holds are transient.
 
 ## Persistence and recovery
 

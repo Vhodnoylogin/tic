@@ -1,7 +1,8 @@
-"""Check working clearances on the generated alchemy bench, without a game or renderer."""
+"""Check working clearances at the generated workstations, without a game or renderer."""
 from argparse import ArgumentParser
-from math import hypot
+from math import cos, hypot, pi
 from pathlib import Path
+import subprocess
 import sys
 
 
@@ -55,7 +56,6 @@ def radial_limits(geometry, x, y, z):
 def check_liquids(bench):
     # Check top contact and the full thickness of each surface. Allow for
     # arbitrary rotations of the 40-sided liquid against the 32-sided walls.
-    from math import cos, pi
     samples = 0
     issues = {}
     for i in range(1, 101):
@@ -77,11 +77,110 @@ def check_liquids(bench):
     return samples
 
 
-def verify(folder, reader):
+def bounds(points):
+    return tuple((min(axis), max(axis)) for axis in zip(*points))
+
+
+def check_trough(mesh, sections):
+    bath = mesh('trough')
+    brine, _ = bath['Brine']
+    (lo, hi), (front, back), (floor, top) = bounds(brine)
+    radius, centre, stretch = hi, (front + back)/2, (back - front)/(hi - lo)
+    if abs(hi + lo) > .001 or abs(top - 3.45) > .001 or top >= 3.48:
+        raise ValueError('Bath centre or water height does not match the splash')
+
+    # Undo the measured oval so the same conservative radial tests used
+    # on the round brewing vessels apply, including between adjacent staves.
+    def polar(x, y, z):
+        return x, (y-centre)/stretch, z
+
+    shell, faces = bath['Staves']
+    for vertices, radii in ((brine, (0, radius)), ([p for p in shell if p[2] == 4], (19, 21))):
+        if not vertices or any(min(abs(hypot(*polar(*p)[:2])-r) for r in radii) > .001 for p in vertices):
+            raise ValueError('Brine and wooden rim do not follow the same oval')
+    circular = [polar(*p) for p in shell], faces
+    inner, outer = radial_limits(circular, 0, 0, top)
+    foot, base = radial_limits(circular, 0, 0, floor)
+    if radius*cos(pi/32) < inner or radius > min(outer, base)*cos(pi/20):
+        raise ValueError('Brine leaves a gap or protrudes through the wood')
+    clearance = min(foot, inner)*cos(pi/20)
+    wave, _ = mesh('ripple')['Ripple']
+    for x, y, z in wave:
+        # Scene::Present hides each wave at .72 seconds, growing at 24/s.
+        if z < 0 or hypot(*polar(x*.72*24, y*.72*24, 0)[:2]) >= clearance:
+            raise ValueError('Quench ripple crosses the staves')
+    for label, rows in sections.items():
+        for y, left, right in rows:
+            if any(hypot(*polar(x, y, 0)[:2]) >= clearance for x in (left, right)):
+                raise ValueError(f'Centred {label} crosses the bath at {y}')
+
+
+def lateral_extents(parts):
+    """Conservative widths by face height for either handedness."""
+    spans = set()
+    for points, triangles in parts.values():
+        for face in triangles:
+            (left, right), _, (bottom, top) = bounds([points[i] for i in face])
+            spans.add((bottom, top, max(abs(left), abs(right))))
+    return spans
+
+
+def check_smithy(mesh, model):
+    # The handle points along local +Z. Its striking face is +X.
+    hammer, tongs, anvil = mesh('hammer'), mesh('tongs'), mesh('anvil')
+    face = bounds(anvil['TICAnvilFace'][0])
+    if face[:2] != ((-12, 12), (-28, 28)) or face[2][1] != 0:
+        raise ValueError('Anvil top differs from the working rectangle')
+    centre = lateral_extents(anvil)
+    for name in ('forge', 'trough'):
+        side = lateral_extents(mesh(name))
+        if any(a+b >= 46 for z0, z1, a in centre for z2, z3, b in side if z0 <= z3 and z1 >= z2):
+            raise ValueError(f'Anvil and {name} intersect at the mirrored station spacing')
+    sections = {}
+    if model:
+        lines = subprocess.check_output([model, '--forge-sections'], text=True).splitlines()
+        for line in lines:
+            label, *values = line.split()
+            sections.setdefault(label, []).append(tuple(map(float, values)))
+        point, = sections.pop('hammer')
+        grip, = sections.pop('grip')
+        if set(sections) != {'stock', 'dagger', 'sword'} or any(len(s) != 33 for s in sections.values()):
+            raise ValueError('Missing simulated blade sections')
+        striking = bounds(hammer['TICHammerHead'][0])[0][1]
+        low, high = bounds(hammer['Grip'][0])[2]
+        if point != (0, 20, -striking) or not low < -point[1] < high:
+            raise ValueError('Hammer contact or handle misses the tracked grip')
+        if grip != (0, -40, 1.5):
+            raise ValueError('Support hand is not centred between the handles')
+        for side, sign in (('Left', -1), ('Right', 1)):
+            # The tongs are attached to the stock at (0,-17,1.5).
+            jaw = tongs[f'TICTongs{side}0'][0]
+            bar = bounds(tongs[f'TICTongs{side}2'][0])
+            if not bar[1][0] < grip[1]+17 < bar[1][1] or any(x*sign >= 0 for x in bar[0]):
+                raise ValueError('Tongs do not surround the support grip')
+            reach = min(sign*x for x, _, _ in jaw)
+            span, thickness = bounds(jaw)[1:]
+            if not thickness[0] < 0 < thickness[1]:
+                raise ValueError('Jaw misses the stock mid-plane')
+            for label, rows in sections.items():
+                if not any(span[0] <= y+17 <= span[1] and (right if sign > 0 else -left) >= reach
+                           for y, left, right in rows):
+                    raise ValueError(f'{side} jaw misses the {label}')
+        pivot = bounds(tongs['TICTongsPivot'][0])[2]
+        if max(map(abs, pivot)) > 1.5:
+            raise ValueError('Tongs pivot intersects the anvil after a flip')
+
+    check_trough(mesh, sections)
+    print('Verified forge working face, bath and ripples' +
+          (', hammer, tongs and three simulated profiles' if model else ''))
+
+
+def verify(folder, reader, model=None):
     def mesh(name):
         nif = reader.NifFile(str(folder / (name + '.nif')))
         return {shape.name: (list(shape.verts), list(shape.tris)) for shape in nif.shapes}
 
+    check_smithy(mesh, model)
     bench = mesh('apothecary')
     triangles = [(name, points[i], subtract(points[j], points[i]), subtract(points[k], points[i]))
                  for name, (points, indices) in bench.items() for i, j, k in indices]
@@ -132,6 +231,7 @@ def verify(folder, reader):
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--pynifly', type=Path, required=True)
+    parser.add_argument('--model', type=Path, help='Compiled tic-workshop-tests for tool contacts and blade profiles')
     parser.add_argument('--assets', type=Path, default=Path(__file__).resolve().parents[3] / 'target/assets/Data')
     args = parser.parse_args()
     library = args.pynifly.resolve(strict=True)
@@ -139,4 +239,4 @@ if __name__ == '__main__':
         parser.error('Expected the same io_scene_nifly as the asset build')
     sys.path.insert(0, str(library))
     from pyn import pynifly
-    verify(args.assets.resolve(strict=True) / 'meshes/TIC', pynifly)
+    verify(args.assets.resolve(strict=True) / 'meshes/TIC', pynifly, args.model)

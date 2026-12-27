@@ -90,9 +90,18 @@ Tools change automatically.
 
 ## Collect the result
 
-Release both triggers. Hold the tool trigger or Attack for **one second** to
-make an item. Hold the other trigger or Block to finish practice without
-spending ingredients. If materials are missing you can leave and return later.
+Release both triggers first. Hold your choice for **one second**. The HUD
+shows the action and progress. Release early to keep the work on the bench.
+
+| Input | Take the result | Discard it without spending materials |
+| --- | --- | --- |
+| Desktop | Attack | Block |
+| VR, right-handed tools | Right trigger | Left trigger |
+| VR, left-handed tools | Left trigger | Right trigger |
+
+The same hand takes the blade and the potion, even when the hammer is hidden
+and you can only see the tongs. If you lack materials, leave the station and
+return later.
 
 | Item | Cost on confirmation |
 | --- | --- |

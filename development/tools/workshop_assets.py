@@ -98,6 +98,20 @@ def casting(rings):
     return v,n,t
 
 
+def quench_bath(geometry):
+    """Leave room for the sword tip at Y=28. Keep the grip side close."""
+    vertices, normals, tris, *uvs = geometry
+    stretch, shift = 1.36, 5.2
+    points = [(x, y*stretch+shift, z) for x,y,z in vertices]
+    # Inverse transpose for the staves, hoops and water normals.
+    unit = []
+    for x, y, z in normals:
+        y /= stretch
+        length = hypot(x, y, z)
+        unit.append((x/length, y/length, z/length))
+    return (points, unit, tris, *uvs)
+
+
 def build_smithy(build, box, rivet, horn):
     head = casting([(3.4,3.4,-7),(3.9,3.9,-6.5),(3.9,3.9,-3.7),(3.5,3.5,-2.9),
                     (4.1,4.1,-2),(4.1,4.1,2),(3.2,3.2,3),(3.7,3.7,6.5),(3.2,3.2,7)])
@@ -116,8 +130,8 @@ def build_smithy(build, box, rivet, horn):
         ("TICAnvilBody",casting([(16,26,-33),(16,26,-30),(13,22,-27),(7.4,13,-23),
                                  (6.8,11,-19),(7.5,14,-14),(10,21,-9),(11.8,27,-5)]),"iron",{}),
         ("TICAnvilBase",casting([(18,27,-40),(18,27,-35),(16.5,26,-33)]),"metal",{}),
-        ("TICAnvilStand",casting([(20.5,30,-114),(20.5,30,-56),(20,30,-40)]),"wood",{"gloss":5}),
-        ("TICAnvilBindings",merge(casting([(20.7,30.4,z),(20.7,30.4,z+1.5)]) for z in (-66,-55,-44)),"iron",{}),
+        ("TICAnvilStand",casting([(17.25,30,-114),(17.25,30,-56),(17.25,30,-40)]),"wood",{"gloss":5}),
+        ("TICAnvilBindings",merge(casting([(17.5,30.4,z),(17.5,30.4,z+1.5)]) for z in (-66,-55,-44)),"iron",{}),
         ("TICAnvilPins",merge(rivet(x,y,-34,-32,1.3,8) for x in (-12,12) for y in (-21,21)),"brass",{}),
         ("TICAnvilHorn",horn(),"metal",{}),
     ])
@@ -164,10 +178,15 @@ def generate(build, box, rivet, dds, textures, noise):
     glow={'emissive':(1,0.32,0.03),'emit_mult':2.6}
     ruby={'emissive':(.26,.07,.05),'emit_mult':.8,'gloss':54}
     blue={'emissive':(0.08,0.19,0.22)}
+    staves = lathe(0, 0, [(0,-114),(17.6,-114),(17.6,-55),(18,-55),
+                          (21,4),(19,4),(17,-45),(0,-45)], 20, wood_repeats=5)
+    hoops = merge(band(0, 0, z, radius, 2, 1) for z, radius in
+                  ((1,21.5),(-40,19.5),(-56,18.4),(-65,18.1)))
+    # Extend the 32-sided surface slightly into the 20-sided wooden wall.
     build('trough.nif',[
-        ('Staves',lathe(0,0,[(0,-114),(17.6,-114),(17.6,-55),(18,-55),(21,4),(19,4),(17,-45),(0,-45)],20,wood_repeats=5),'wood',{}),
-        ('Hoops',merge([band(0,0,1,21.5,2,1),band(0,0,-40,19.5,2,1),band(0,0,-56,18.4,2,1),band(0,0,-65,18.1,2,1)]),'iron',{}),
-        ('Brine',rivet(0,0,-1,3.45,18.7,32),'water',blue)])
+        ('Staves',quench_bath(staves),'wood',{}),
+        ('Hoops',quench_bath(hoops),'iron',{}),
+        ('Brine',quench_bath(rivet(0,0,-1,3.45,19.2,32)),'water',blue)])
     build("ripple.nif",[("Ripple",band(0,0,0,1,.014,.055),"water",{"emissive":(.4,.7,.8),"gloss":18})])
     build('spark.nif',[('Scale',lathe(0,0,[(0,-0.8),(0.24,0),(0,0.8)],6),'marker',glow)])
     build('guide.nif',[('Guide',band(0,0,0,1,0.09,0.12),'marker',glow)])

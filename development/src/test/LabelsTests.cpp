@@ -7,9 +7,37 @@ int main()
     for (bool russian : {false, true})
     {
         const Labels labels{russian};
+        for (bool left : {false, true})
+        {
+            const Labels vr{russian, left};
+            const auto hand = left ? (russian ? "Левый курок" : "Left trigger")
+                                   : (russian ? "Правый курок" : "Right trigger");
+            const auto action = left ? (russian ? "Правый — сбросить" : "Right to discard")
+                                     : (russian ? "Левый — сбросить" : "Left to discard");
+            const auto hint = vr.ResultHint(Product::Sword, true);
+            const auto jug = vr.BrewHint({}, true);
+            if (!hint.contains(hand) || !hint.contains(action) ||
+                !jug.contains(left ? (russian ? "Левый курок" : "left trigger")
+                                   : (russian ? "Правый курок" : "right trigger")) ||
+                vr.ResultHint(Product::Dagger, false).contains(hand))
+            {
+                return 12;
+            }
+            for (bool take : {false, true})
+            {
+                const auto text = vr.ResultHint(Product::Dagger, true, {}, HoldProgress{take, 60});
+                if (!text.contains(take ? (russian ? "Забрать 60%" : "Take 60%")
+                                        : (russian ? "Сбросить 60%" : "Discard 60%")) ||
+                    !text.contains(russian ? "Отпустите" : "Release to cancel") ||
+                    !text.contains(vr.Name(Product::Dagger)) || text.contains(hand))
+                {
+                    return 13;
+                }
+            }
+        }
         for (bool headset : {false, true})
         {
-            const auto title = labels.ForgeHint({}, ForgeModel{}, {}, -46, headset, false);
+            const auto title = labels.ForgeHint({}, ForgeModel{}, {}, -46, headset);
             if (!title.contains(russian ? "Железный кинжал" : "Iron dagger"))
             {
                 return 1;
@@ -83,7 +111,7 @@ int main()
             auto state = hot.GetState();
             state.temperature.fill(.71F);
             if (!hot.SetState(state) ||
-                !labels.ForgeHint(forging, hot, {}, -46, headset, false)
+                !labels.ForgeHint(forging, hot, {}, -46, headset)
                      .contains(russian ? "синими метками" : "blue marks"))
             {
                 return 6;

@@ -8,7 +8,7 @@ import sys
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from package import read_package
+from package import VERSION, read_package
 
 
 def check_billet_pair(desktop, vr):
@@ -77,6 +77,7 @@ def verify(archive, assets_json, dll, staged=(), left_handed=False):
         names = z.namelist()
         manifest = json.loads(z.read('TIC-manifest.json'))
         assert len(set(n.lower() for n in names)) == len(names)
+        assert manifest['version'] == VERSION
         assert set(names) == set(manifest['files']) | {'TIC-manifest.json'}
         assert manifest['runtimes'] == ['SkyrimSE 1.7.104', 'SkyrimVR 1.4.15']
         for name, expected in manifest['files'].items():

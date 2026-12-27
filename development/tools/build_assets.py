@@ -370,17 +370,19 @@ def main():
 
     build("billet.nif", [("TICBillet", billet, "metal", {"dynamic":True})])
     build("billetvr.nif", [("TICBilletVR", billet, "metal", {})])
+    # Reach past the narrow tang to the sword shoulder at Y=-9.375.
+    # Both jaws just overlap the mid-plane and the three-unit stock edge.
     tongs = []
     for sign, label in ((-1,"Left"),(1,"Right")):
         z = sign*0.65
         segments = [
-            ((sign*3.6,5,z),(sign*3.6,-4,z),1.1,1.4),
+            ((sign*3.6,8,z),(sign*3.6,-4,z),1.3,1.4),
             ((sign*3.6,-4,z),(-sign*2.8,-14,z),1.5,1.2),
             ((-sign*2.8,-14,z),(-sign*5.5,-35,z),1.6,1.2),
         ]
         for i, (start,end,width,depth) in enumerate(segments):
             tongs.append(("TICTongs"+label+str(i),bar(start,end,width,depth),"metal",{}))
-    tongs.append(("TICTongsPivot",rivet(0,-9.625,-1.8,1.8,1.9),"metal",{}))
+    tongs.append(("TICTongsPivot",rivet(0,-9.625,-1.47,1.47,1.9),"metal",{}))
     build("tongs.nif",tongs)
     from workshop_assets import generate, build_smithy
     build_smithy(build, box, rivet, horn)

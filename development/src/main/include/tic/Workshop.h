@@ -114,13 +114,22 @@ enum class Intent
     Craft,
     Practice
 };
+// Transient feedback only. A complete hold returns a transaction instead.
+struct HoldProgress
+{
+    bool taking;
+    int percent;
+    bool operator==(const HoldProgress&) const = default;
+};
 class FinishInput
 {
   public:
+    std::optional<HoldProgress> Progress() const;
     Intent Update(bool primary, bool secondary, bool ready, float dt);
     void Interrupt() { *this = {}; }
 
   private:
+    static constexpr float choiceSeconds = 1.0F;
     bool armed_{}, ready_{}, chord_{}, warned_{}, lastPrimary_{};
     float held_{};
 };

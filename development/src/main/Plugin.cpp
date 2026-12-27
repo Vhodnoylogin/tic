@@ -142,6 +142,7 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
             brewKey_ = forgeKey_ == 65 ? 66 : 65;
         }
         leftHand_ = headset_ && setting("VR", "LeftHanded", 0, 0, 1);
+        labels_.leftHanded = leftHand_;
         fireX_ = leftHand_ ? 46.0F : -46.0F;
         pitch_ = setting("VR", "PitchDegrees", 0, -70, 70) * kPi / 180;
         drop_ = float(setting("VR", "HeightBelowEyes", 53, 15, 70));
@@ -485,10 +486,11 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
             {
                 const auto l = vr_.Local(scene_.root->world, true, pitch_),
                            r = vr_.Local(scene_.root->world, false, pitch_);
-                SKSE::log::info("TIC hands L {:.2f} {:.2f} {:.2f} R {:.2f} {:.2f} {:.2f} forward {:.2f} {:.2f} {:.2f} "
+                const auto& tool = leftHand_ ? l : r;
+                SKSE::log::info("TIC hands L {:.2f} {:.2f} {:.2f} R {:.2f} {:.2f} {:.2f} toolForward {:.2f} {:.2f} {:.2f} "
                                 "up {:.2f} {:.2f} {:.2f}",
-                                l.grip.x, l.grip.y, l.grip.z, r.grip.x, r.grip.y, r.grip.z, r.forward.x, r.forward.y,
-                                r.forward.z, r.up.x, r.up.y, r.up.z);
+                                l.grip.x, l.grip.y, l.grip.z, r.grip.x, r.grip.y, r.grip.z, tool.forward.x,
+                                tool.forward.y, tool.forward.z, tool.up.x, tool.up.y, tool.up.z);
             }
             else if (const auto ray = DesktopRay())
             {
@@ -516,6 +518,7 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
         const bool cycle = headset_ ? primary_ && !previousPrimary_ : cycleRequested_ && !primary_ && !secondary_;
         cycleRequested_ = false;
         const auto result = Result();
+        const auto previousHold = finish_.Progress();
         const auto intent = finish_.Update(primary_, secondary_, result != Product::None, dt);
         if (intent == Intent::Clear || intent == Intent::Craft || intent == Intent::Practice)
         {
@@ -524,6 +527,17 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
         }
         if (intent == Intent::Warn || intent == Intent::Block)
         {
+            const auto hold = finish_.Progress();
+            if (previousHold != hold)
+            {
+                // A supply may have arrived since the last idle quote.
+                // Read once at the start of each choice, not at every tick.
+                if (hold && (!previousHold || previousHold->taking != hold->taking))
+                {
+                    priced_ = Product::None;
+                }
+                RefreshHUD(now);
+            }
             if (intent == Intent::Warn)
             {
                 SetHUD(
@@ -537,7 +551,7 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
             animation_ = -1;
             return;
         }
-        if (intent == Intent::Resume)
+        if (intent == Intent::Resume || previousHold)
         {
             hudTime_ = 1;
         }
@@ -573,38 +587,7 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
         scene_.Present(dt);
         if ((hudTime_ += dt) >= 0.2F)
         {
-            // Refresh only while a price is visible. Selection, menus and a failed
-            // confirmation invalidate the preview. Exchange never trusts this cache.
-            auto offered = Result();
-            if (station_ == Station::Alchemy && pot_.State().step == Step::Base && !pot_.State().volume)
-            {
-                offered = FormulaFor(pot_.State().formula).bottles.front().product;
-            }
-            if (offered != Product::None &&
-                (offered != priced_ || now - checked_ >= std::chrono::seconds(2)))
-            {
-                payment_ = CheckSupplies(offered);
-                checked_ = now;
-            }
-            priced_ = offered;
-            auto text = station_ == Station::Forge
-                            ? labels_.ForgeHint(forge_, model_, pose_, fireX_, headset_, leftHand_)
-                            : labels_.BrewHint(pot_, headset_, payment_);
-            if (Result() != Product::None)
-            {
-                text += labels_.ResultHint(Result(), headset_, payment_);
-            }
-            else if (headset_ && gestures_)
-            {
-                text += labels_.Pick("<br>Exit: hold both grips, one hand higher, then release",
-                                     "<br>Выход. Зажмите оба хвата, одна рука выше, затем отпустите");
-            }
-            else
-            {
-                text +=
-                    labels_.Pick("<br>Exit: press station key again", "<br>Для выхода снова нажмите клавишу станка");
-            }
-            SetHUD(std::move(text));
+            RefreshHUD(now);
             hudTime_ = 0;
         }
     }
@@ -782,6 +765,42 @@ class Session final : public RE::BSTEventSink<RE::InputEvent*>
   private:
     bool Active() const { return station_ != Station::None; }
     Product Result() const { return station_ == Station::Alchemy ? pot_.Result() : forge_.Result(); }
+    void RefreshHUD(Clock::time_point now)
+    {
+        // Refresh only while a price is visible. Selection, menus and a failed
+        // confirmation invalidate the preview. Exchange never trusts this cache.
+        auto offered = Result();
+        if (station_ == Station::Alchemy && pot_.State().step == Step::Base && !pot_.State().volume)
+        {
+            offered = FormulaFor(pot_.State().formula).bottles.front().product;
+        }
+        if (offered != Product::None &&
+            (offered != priced_ || now - checked_ >= std::chrono::seconds(2)))
+        {
+            payment_ = CheckSupplies(offered);
+            checked_ = now;
+        }
+        priced_ = offered;
+        auto text = station_ == Station::Forge
+                        ? labels_.ForgeHint(forge_, model_, pose_, fireX_, headset_)
+                        : labels_.BrewHint(pot_, headset_, payment_);
+        if (Result() != Product::None)
+        {
+            text += labels_.ResultHint(Result(), headset_, payment_, finish_.Progress());
+        }
+        else if (headset_ && gestures_)
+        {
+            text += labels_.Pick("<br>Exit: hold both grips, one hand higher, then release",
+                                 "<br>Выход. Зажмите оба хвата, одна рука выше, затем отпустите");
+        }
+        else
+        {
+            text +=
+                labels_.Pick("<br>Exit: press station key again", "<br>Для выхода снова нажмите клавишу станка");
+        }
+        SetHUD(std::move(text));
+    }
+
     void Interrupt()
     {
         hands_.Release();
@@ -1252,7 +1271,7 @@ void OnMessage(SKSE::MessagingInterface::Message* message)
 extern "C" __declspec(dllexport) constinit SKSE::PluginVersionData SKSEPlugin_Version = []
 {
     SKSE::PluginVersionData version;
-    version.PluginVersion({0, 3, 0, 0});
+    version.PluginVersion({0, 3, 1, 0});
     version.PluginName("TIC");
     version.AuthorName("TIC contributors");
     version.versionIndependenceEx = SKSE::PluginVersionData::kVersionIndependentEx_AddressLibraryV5 |
@@ -1313,7 +1332,7 @@ extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface*
         serial->SetSaveCallback([](auto* data) { session->Save(data); });
         serial->SetLoadCallback([](auto* data) { session->Load(data); });
         serial->SetRevertCallback([](auto*) { session->Reset(); });
-        SKSE::log::info("TIC 0.3 alpha loaded for {}", skse->RuntimeVersion().string());
+        SKSE::log::info("TIC 0.3.1 alpha loaded for {}", skse->RuntimeVersion().string());
         return SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
     }
     catch (const std::exception& error)

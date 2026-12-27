@@ -116,6 +116,33 @@ void TestFinish()
     input.Update(false, false, false, dt);
     Check(input.Update(true, false, false, dt) == Intent::Play, "tool input blocked");
     Check(hold(true, false, true, 200, Intent::Block) == 200, "held on completion");
+    // Input carrying over from the last tool action has no transaction
+    // progress. Switching buttons, menus and release must drop old time.
+    Check(!input.Progress(), "held on completion displayed confirmation");
+    for (bool take : {true, false})
+    {
+        input.Update(false, false, true, dt);
+        Check(!input.Progress(), "progress persisted on release");
+        int previous = -1;
+        for (int i = 0; i < 88; ++i)
+        {
+            Check(input.Update(take, !take, true, dt) == Intent::Block, "early confirmation");
+            const auto progress = input.Progress();
+            Check(progress && progress->taking == take && progress->percent % 10 == 0 &&
+                      progress->percent >= previous && progress->percent <= 90,
+                  "invalid confirmation progress");
+            previous = progress->percent;
+        }
+        Check(previous == 90, "missing final confirmation warning");
+        input.Update(!take, take, true, dt);
+        Check(input.Progress() == HoldProgress{!take, 0}, "switched choice shared a timer");
+        input.Update(true, true, true, dt);
+        Check(!input.Progress(), "discard chord showed a single-hand choice");
+        input.Update(take, !take, true, dt);
+        Check(!input.Progress(), "cancelled chord resumed confirmation");
+        input.Interrupt();
+        Check(!input.Progress(), "interrupted confirmation");
+    }
     input.Update(false, false, true, dt);
     Check(!hold(true, false, true, 55, Intent::Craft), "short confirm");
     Check(!hold(false, true, true, 55, Intent::Practice), "timers crossed");
@@ -125,6 +152,7 @@ void TestFinish()
     {
         input.Update(false, false, true, dt);
         Check(hold(take, !take, true, 220, take ? Intent::Craft : Intent::Practice) == 1, "transaction latch");
+        Check(!input.Progress(), "progress persisted after transaction");
     }
     input.Update(false, false, true, dt);
     Check(hold(true, true, true, 160, Intent::Warn) == 1, "discard warning");
@@ -334,7 +362,7 @@ void TestSwordGaps()
     Check(forge.Result() == Product::Sword, "filled gaps did not allow quenching");
 }
 
-void TestForge(bool sword)
+MeshData TestForge(bool sword)
 {
     ForgeModel model;
     Forging f;
@@ -410,7 +438,7 @@ void TestForge(bool sword)
     Check(events == 1 && f.Result() == (sword ? Product::Sword : Product::Dagger), "finish");
     Check(model.Evaluate().averageTemperature < 0.1F, "cooling");
     const auto stock = StockMesh(model);
-    const auto blade = StockMesh(model, f.Result());
+    auto blade = StockMesh(model, f.Result());
     Check(blade.indices == stock.indices, "quenched topology mismatch");
     Check(std::abs(blade.SignedVolume() - stock.SignedVolume()) < 0.001, "finished volume");
     const auto width = [&](int i)
@@ -432,7 +460,32 @@ void TestForge(bool sword)
     auto invalid = save;
     invalid.energy[0] = nanValue;
     Check(!f.Restore(invalid), "work validation");
+    return blade;
 }
+
+// CheckBench compares the physical contact points and the stock from
+// these completed simulations with the reloaded, quantized NIFs.
+void WriteForgeSections()
+{
+    const Hand hand{{0, 0, 10}};
+    const auto face = HammerFace(hand) - hand.grip;
+    const auto grip = HoldTongs(hand, false).StockPoint(hand.grip);
+    std::cout << "hammer " << face.x << ' ' << face.y << ' ' << face.z << '\n';
+    std::cout << "grip " << grip.x << ' ' << grip.y << ' ' << grip.z << '\n';
+    const auto write = [](const char* label, const MeshData& mesh)
+    {
+        for (std::size_t i = 0; i < kSectionCount; ++i)
+        {
+            const auto& left = mesh.vertices[i * kWidthSamples];
+            const auto& right = mesh.vertices[(i + 1) * kWidthSamples - 1];
+            std::cout << label << ' ' << left.y << ' ' << left.x << ' ' << right.x << '\n';
+        }
+    };
+    write("stock", StockMesh(ForgeModel{}));
+    write("dagger", TestForge(false));
+    write("sword", TestForge(true));
+}
+
 void TestHandTools()
 {
     Brewing pot;
@@ -855,7 +908,12 @@ int main(int argc, char** argv)
             CheckDesktopStir();
             return 0;
         }
-        Check(argc == 1, "expected no arguments, --desktop-stir or --recipes");
+        if (argc == 2 && std::string_view(argv[1]) == "--forge-sections")
+        {
+            WriteForgeSections();
+            return 0;
+        }
+        Check(argc == 1, "expected no arguments, --desktop-stir, --forge-sections or --recipes");
         TestEntry();
         TestFinish();
         TestSwing();

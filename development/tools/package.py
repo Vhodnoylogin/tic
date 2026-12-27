@@ -8,7 +8,9 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSION = '0.3.0-alpha'
+VERSION = '0.3.1-alpha'
+# The baseline uses the same runtime layout. Keep it available for comparisons.
+READABLE_VERSIONS = ('0.3.0-alpha', VERSION)
 RUNTIMES = ['SkyrimSE 1.7.104', 'SkyrimVR 1.4.15']
 MODELS = set('anvil billet billetvr forge tongs hammer trough spark guide gap apothecary water infusion '
              'ripple bubble stream leaves grain draught vial petals wheat flour flower0 flower1 '
@@ -79,7 +81,7 @@ def read_package(path):
         if len(set(name.casefold() for name in names)) != len(names) or 'TIC-manifest.json' not in names:
             raise SystemExit('Duplicate entries or missing manifest.')
         manifest = json.loads(source.read('TIC-manifest.json'))
-        if manifest['version'] != VERSION or set(names) != set(manifest['files']) | {'TIC-manifest.json'}:
+        if manifest['version'] not in READABLE_VERSIONS or set(names) != set(manifest['files']) | {'TIC-manifest.json'}:
             raise SystemExit('Unexpected TIC version or unlisted files.')
         if manifest.get('runtimes') != RUNTIMES:
             raise SystemExit('Unexpected TIC runtime targets.')

@@ -117,7 +117,7 @@ def main():
         staged[name] = hashlib.sha256(target.read_bytes()).hexdigest()
         if staged[name] != hashlib.sha256(data).hexdigest():
             raise SystemExit(f'Test copy differs from intended bytes: {name}')
-    (mod / 'meta.ini').write_text(f'[General]\nversion={VERSION}\ncategory=0\n', encoding='utf-8')
+    (mod / 'meta.ini').write_text(f"[General]\nversion={manifest['version']}\ncategory=0\n", encoding='utf-8')
     (mod / 'TIC-manifest.json').write_text(json.dumps({**manifest, 'files':staged}, indent=2), encoding='utf-8')
     if not profile.exists():
         profile.mkdir()

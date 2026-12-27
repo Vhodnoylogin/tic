@@ -170,6 +170,17 @@ Station EntryGesture::Update(Grips grips, float height, float dt)
     return Station::None;
 }
 
+std::optional<HoldProgress> FinishInput::Progress() const
+{
+    if (!armed_ || !ready_ || chord_ || held_ <= 0)
+    {
+        return std::nullopt;
+    }
+    // Refresh the HUD at most ten times per confirmation. Only Complete
+    // can report success after the inventory exchange.
+    return HoldProgress{lastPrimary_, std::min(9, int(held_ * 10 / choiceSeconds)) * 10};
+}
+
 Intent FinishInput::Update(bool primary, bool secondary, bool ready, float dt)
 {
     if (!(dt > 0 && dt <= 0.1F))
@@ -229,7 +240,7 @@ Intent FinishInput::Update(bool primary, bool secondary, bool ready, float dt)
         held_ = 0;
     }
     lastPrimary_ = primary;
-    if ((held_ += dt) < 1.0F)
+    if ((held_ += dt) < choiceSeconds)
     {
         return Intent::Block;
     }

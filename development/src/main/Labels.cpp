@@ -132,8 +132,11 @@ std::string Labels::BrewHint(const Brewing& pot, bool vr, const std::optional<Pa
         text = pouring(words.base, b.volume);
         if (b.volume == 0)
         {
-            const auto change = vr ? Pick("Upright jug + tool trigger to cycle", "Кувшин вертикально + курок для выбора")
-                                   : Pick("Use to change recipe", "Выбор рецепта — Использовать");
+            const auto change = !vr ? Pick("Use to change recipe", "Выбор рецепта — Использовать")
+                                : leftHanded ? Pick("Upright jug + left trigger to cycle",
+                                                    "Держите кувшин прямо. Левый курок меняет рецепт")
+                                             : Pick("Upright jug + right trigger to cycle",
+                                                    "Держите кувшин прямо. Правый курок меняет рецепт");
             const auto item = FormulaFor(b.formula).bottles.front().product;
             text += std::format("<br>{}<br>{}", Materials(item, payment), change);
         }
@@ -203,7 +206,7 @@ std::string Labels::BrewHint(const Brewing& pot, bool vr, const std::optional<Pa
 }
 
 std::string Labels::ForgeHint(const Forging& forge, const ForgeModel& model, const Placement& pose, float fireX,
-                              bool vr, bool leftHanded) const
+                              bool vr) const
 {
     const auto result = model.Evaluate();
     const auto& w = forge.work;
@@ -292,13 +295,25 @@ std::string Labels::ForgeHint(const Forging& forge, const ForgeModel& model, con
                                w.hotHits, hint, controls);
 }
 
-std::string Labels::ResultHint(Product product, bool vr, const std::optional<Payment>& payment) const
+std::string Labels::ResultHint(Product product, bool vr, const std::optional<Payment>& payment,
+                               std::optional<HoldProgress> hold) const
 {
-    const auto cost = Materials(product, payment);
-    const auto actions =
-        vr ? Pick("Hold tool trigger 1s to take | Other trigger to discard",
-                  "Держите курок инструмента 1 с, чтобы забрать | Другой курок для отмены")
-           : Pick("Hold Attack 1s to take | Block to discard", "Держите атаку 1 с, чтобы забрать | Блок для отмены");
-    return std::format("<br><b>{}</b> | {}<br>{}", Name(product), cost, actions);
+    auto text = std::format("<br><b>{}</b> | {}<br>", Name(product), Materials(product, payment));
+    if (hold)
+    {
+        const auto action = hold->taking ? Pick("Take", "Забрать") : Pick("Discard", "Сбросить");
+        return text + std::format("{} {}% | {}", action, hold->percent,
+                                  Pick("Release to cancel", "Отпустите для отмены"));
+    }
+    if (!vr)
+    {
+        return text + Pick("Hold 1s | Attack to take | Block to discard",
+                           "Держите 1 с | Атака — забрать | Блок — сбросить");
+    }
+    // Once quenched the hammer is hidden. Only the tongs remain visible.
+    return text + (leftHanded ? Pick("Hold 1s | Left trigger to take | Right to discard",
+                                     "Держите 1 с | Левый курок — забрать | Правый — сбросить")
+                              : Pick("Hold 1s | Right trigger to take | Left to discard",
+                                     "Держите 1 с | Правый курок — забрать | Левый — сбросить"));
 }
 } // namespace tic
