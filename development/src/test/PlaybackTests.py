@@ -13,6 +13,13 @@ import ObserveFrames as frames
 import CheckRun as replay
 
 
+def observed(frame):
+    copy = json.loads(json.dumps(frame))
+    for i, role in enumerate(('hmd', 'left', 'right')):
+        copy[role].update(index=i, available=True, connected=True, valid=True, trackingResult=200)
+    return dict(frame=copy, device='vrTrackedSet', action='observe')
+
+
 class PlaybackTests(unittest.TestCase):
     def test_observed_controller_pair(self):
         # A successful publish alone is insufficient. A stale, swapped or
@@ -20,11 +27,9 @@ class PlaybackTests(unittest.TestCase):
         pose = scenarios.pose('Select', scenarios.hand(True, 0, -20, 23, 0, scenarios.TRIGGER),
                               scenarios.hand(True, 46, -40, -5))
         expected = pose['args']['frame']
-        actual = json.loads(json.dumps(expected))
-        for i, role in enumerate(('hmd', 'left', 'right')):
-            actual[role].update(index=i, available=True, connected=True, valid=True, trackingResult=200)
+        response = observed(expected)
+        actual = response['frame']
         actual['left']['matrix'][3] += 1e-7
-        response = dict(frame=actual, device='vrTrackedSet', action='observe')
         replay.check_tracked_pair(expected, response)
         for role, field, value in (('left', 'valid', False), ('right', 'index', 0),
                                    ('right', 'trackingResult', 201), ('hmd', 'trackingResult', 100),
@@ -38,6 +43,37 @@ class PlaybackTests(unittest.TestCase):
                 replay.check_tracked_pair(expected, dict(response, frame=changed))
         with self.assertRaises(ValueError):
             replay.check_tracked_pair(expected, dict(response, frame=dict(actual, originCode=0)))
+
+    def test_left_knife_and_pestle_reject_previous_pose(self):
+        # Recreate the two first-read misses from the 0.3.1 wine runs
+        # without depending on run directories or fixed step indices.
+        frames_by_name = {step['name']: step['args']['frame']
+                          for step in scenarios.finish_potion(True, 'magicka', left_handed=True)
+                          if step['tool'] == 'driver' and step['args']['action'] == 'publish'}
+        for current, previous, axis in (('Knife 2-1', 'Knife 1-8', 3), ('Pestle 3-6', 'Pestle 3-5', 7)):
+            with self.subTest(action=current):
+                expected = frames_by_name[current]
+                stale = frames_by_name[previous]
+                self.assertGreater(abs(expected['left']['matrix'][axis] - stale['left']['matrix'][axis]), 0.03)
+                with self.assertRaises(ValueError) as failure:
+                    replay.check_tracked_pair(expected, observed(stale))
+                detail = str(failure.exception)
+                self.assertIn('Unexpected left transform', detail)
+                self.assertIn(str(expected['left']['matrix'][3::4]), detail)
+                self.assertIn(str(stale['left']['matrix'][3::4]), detail)
+                replay.check_tracked_pair(expected, observed(expected))
+
+    def test_tracking_error_keeps_evidence_and_fails_replay(self):
+        summary = {'trackedPairs': 8, 'delayedReleases': [11], 'strikes': 3}
+        self.assertEqual(replay.checked_tracking(summary, [])['immediatePairs'], 7)
+        errors = [{'step': 16, 'name':'Observe Pestle 3-6', 'error':'Unexpected left transform'}]
+        with self.assertRaises(ValueError) as failure:
+            replay.checked_tracking(summary, errors)
+        report = json.loads(str(failure.exception))
+        self.assertEqual(report['status'], 'failed')
+        self.assertEqual(report['trackingErrors'], errors)
+        self.assertEqual(report['observations']['strikes'], 3)
+        self.assertEqual(report['observations']['immediatePairs'], 6)
 
     def test_native_controller_setting_is_independent_and_stable(self):
         idle = scenarios.track('Read hands')
@@ -57,12 +93,6 @@ class PlaybackTests(unittest.TestCase):
                     replay.skyrim_game_hand(sequence, reads)
 
     def test_grip_release_requires_two_clean_button_reads_and_a_settled_pose(self):
-        def observed(frame):
-            copy = json.loads(json.dumps(frame))
-            for i, role in enumerate(('hmd', 'left', 'right')):
-                copy[role].update(index=i, available=True, connected=True, valid=True, trackingResult=200)
-            return dict(frame=copy, device='vrTrackedSet', action='observe')
-
         for forge in (False, True):
             steps = list(scenarios.gesture(forge, False))
             held, neutral = (steps[i]['args']['frame'] for i in (2, 5))

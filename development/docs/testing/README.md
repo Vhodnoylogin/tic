@@ -188,7 +188,9 @@ shows both neutral poses before any further input. `delayedReleases`
 lists those first reads by step. Every other paired read, including each
 strike and trigger, must match immediately. For close inspection, put
 frame captures inside stationary holds. A capture overlapping a motion
-does not justify ignoring a mismatch.
+does not justify ignoring a mismatch. A failed paired check keeps its
+nonzero exit code. The error includes the step, action and independent
+observations when the rest of the replay has sufficient evidence.
 
 The `grips` summary compares accepted two-hand holds and full releases
 before the station switches. It counts sneaking at those two instants.

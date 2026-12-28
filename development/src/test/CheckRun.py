@@ -54,12 +54,25 @@ def check_tracked_pair(published, observed):
         require(actual.get('trackingResult') == 200
                 and all(actual[key] is True for key in ('valid', 'available', 'connected')),
                 f'{name} was not tracked')
-        require(same_pose(expected['matrix'], actual['matrix']),
-                f'Unexpected {name} transform')
         if name != 'hmd':
             for button in ('pressed', 'touched', 'axes'):
                 require(expected['controller'][button] == actual['controller'][button],
                         f'Unexpected {name} {button}')
+    # Check buttons independently of position. Report both translations
+    # when the first pose read does not match, including during a lift.
+    for name in devices:
+        a, b = published[name]['matrix'], frame[name]['matrix']
+        require(same_pose(a, b),
+                f'Unexpected {name} transform, expected XYZ {a[3::4]}, observed {b[3::4]}')
+
+
+def checked_tracking(summary, mismatches):
+    """Keep the independent results visible on failure without accepting a missed pose."""
+    matched = summary['trackedPairs'] - len(summary['delayedReleases']) - len(mismatches)
+    summary = dict(summary, immediatePairs=matched)
+    if mismatches:
+        raise ValueError(json.dumps({'status': 'failed', 'trackingErrors': mismatches, 'observations': summary}))
+    return summary
 
 
 def check_neutral_release(neutral, grip, first, settled):
@@ -484,7 +497,7 @@ def verify(scenario_path, report_path):
 
     previews = {}
     checks = tracked_pairs = 0
-    delayed_releases = []
+    delayed_releases, tracking_errors = [], []
     held_left_frame = winding = None
     positions, received = [], []
     supplied, depleted, practice = {}, set(), {}
@@ -525,7 +538,7 @@ def verify(scenario_path, report_path):
                         try:
                             check_tracked_pair(prior['args']['frame'], response)
                         except ValueError as error:
-                            raise ValueError(f"Step {i} {action['name']}: {error}") from error
+                            tracking_errors.append({'step': i, 'name': action['name'], 'error': str(error)})
                     tracked_pairs += 1
                     if prior['name'] == 'Keep only left trigger':
                         held_left_frame = prior['args']['frame']
@@ -620,15 +633,19 @@ def verify(scenario_path, report_path):
     deviation = vr_contacts(log, script['steps']) if vr else None
     quality = bottle_quality(log, received)
     require(checks > 0, 'No assertions')
-    return {'run': directory.name, 'case': script['name'], 'steps': len(script['steps']),
-            'assertions': checks, 'strikes': strikes, 'received': received, 'vrPlacements': placements,
-            'vrHeightSpread': spread, 'grips': grips, 'maxStrokeErrorY': deviation, 'trackedPairs': tracked_pairs,
-            'immediatePairs': tracked_pairs - len(delayed_releases), 'delayedReleases': delayed_releases,
-            'skyrimGameHand': skyrim_game_hand(script['steps'], answers) if vr else None,
-            'firstTurn': winding, 'previews': previews,
-            'swordZones': sword_passes(log, script['steps']) if case == 'se-cycle' else None,
-            'quenchFit': fits, 'bottleQuality': quality, 'verifiedAims': verified_aims, 'maxActorDrift': max_drift if reference_position else None,
-            'sampledAttackStates': sorted(attack_states), 'vrik': fingers}
+    summary = {
+        'run': directory.name, 'case': script['name'], 'steps': len(script['steps']), 'assertions': checks,
+        'strikes': strikes, 'received': received, 'vrPlacements': placements, 'vrHeightSpread': spread,
+        'grips': grips, 'maxStrokeErrorY': deviation, 'trackedPairs': tracked_pairs,
+        'delayedReleases': delayed_releases, 'vrik': fingers,
+        'skyrimGameHand': skyrim_game_hand(script['steps'], answers) if vr else None,
+        'firstTurn': winding, 'previews': previews,
+        'swordZones': sword_passes(log, script['steps']) if case == 'se-cycle' else None,
+        'quenchFit': fits, 'bottleQuality': quality, 'verifiedAims': verified_aims,
+        'maxActorDrift': max_drift if reference_position else None,
+        'sampledAttackStates': sorted(attack_states),
+    }
+    return checked_tracking(summary, tracking_errors)
 
 
 if __name__ == '__main__':
@@ -636,4 +653,7 @@ if __name__ == '__main__':
     parser.add_argument('scenario', type=Path)
     parser.add_argument('report', type=Path, help='JSON stdout of the managed runner')
     args = parser.parse_args()
-    print(json.dumps(verify(args.scenario, args.report)))
+    try:
+        print(json.dumps(verify(args.scenario, args.report)))
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
