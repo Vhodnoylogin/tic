@@ -47,6 +47,38 @@ def create_autotest_profile(base, profile, marker, mod_name):
     marker.write_text(AUTOTEST_MARKER + '\n', encoding='utf-8')
 
 
+def set_game_hand(profile, hand):
+    """Change only the existing Skyrim VR flag in the owned, local profile."""
+    path = profile / 'SkyrimPrefs.ini'
+    if (not path.is_file() or path.is_symlink() or path.stat().st_nlink != 1 or
+            path.resolve() != profile.resolve() / path.name):
+        raise SystemExit('Missing or linked local SkyrimPrefs.ini.')
+    data = path.read_bytes()
+    # Keep encoding, key spelling, whitespace, comments and all unrelated bytes.
+    rows = data.splitlines(keepends=True)
+    section, count, index = b'', 0, None
+    for i, row in enumerate(rows):
+        body = row.removeprefix(b'\xef\xbb\xbf').split(b';', 1)[0].strip().lower()
+        if body.startswith(b'['):
+            section = body
+            count += int(section == b'[vrinput]')
+        elif body.partition(b'=')[0].strip() == b'blefthandedmode':
+            if (section != b'[vrinput]' or index is not None
+                    or body.partition(b'=')[2].strip() not in (b'0', b'1')):
+                raise SystemExit('Expected one boolean bLeftHandedMode in [VRInput].')
+            index = i
+    if count != 1 or index is None:
+        raise SystemExit('Require one bLeftHandedMode in [VRInput].')
+    line = rows[index]
+    digit = len(line) - len(line.partition(b'=')[2].lstrip())
+    rows[index] = line[:digit] + (b'1' if hand == 'left' else b'0') + line[digit+1:]
+    updated = b''.join(rows)
+    if data != updated:
+        path.write_bytes(updated)
+    if path.read_bytes() != updated:
+        raise SystemExit('Could not verify the local game hand.')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--mo2', type=Path, required=True)
@@ -56,9 +88,11 @@ def main():
     parser.add_argument('--autotest', choices=('se', 'vr'), help='Preserve the Skyrim Autotest base mod list')
     parser.add_argument('--trace', action='store_true', help='Enable pose and progress logs in the test copy')
     parser.add_argument('--left-handed', action='store_true', help='Mirror tool use in the VR Autotest profile')
+    parser.add_argument('--game-hand', choices=('left', 'right'),
+                        help='Set Skyrim VR handedness independently of the TIC tool hand in the local test profile')
     args = parser.parse_args()
-    if args.left_handed and args.autotest != 'vr':
-        parser.error('--left-handed requires --autotest vr')
+    if (args.left_handed or args.game_hand) and args.autotest != 'vr':
+        parser.error('--left-handed and --game-hand require --autotest vr')
     if not (args.mo2 / 'profiles').is_dir() or not (args.mo2 / 'mods').is_dir():
         raise SystemExit('Select an existing MO2 test instance.')
     edition = args.autotest.upper() if args.autotest else ''
@@ -70,6 +104,8 @@ def main():
     profile_name = 'TIC Workshop ' + edition if edition else PROFILE
     mod = args.mo2 / 'mods' / mod_name
     profile = args.mo2 / 'profiles' / profile_name
+    if profile.resolve() == base.resolve():
+        raise SystemExit('Select a separate template profile.')
     if any(p.is_symlink() or p.resolve() != p.parent.resolve() / p.name for p in (profile, mod)):
         raise SystemExit('A test output is linked outside the selected instance.')
     marker = profile / 'tic-owned-profile.txt'
@@ -108,6 +144,8 @@ def main():
             raise SystemExit('Existing TIC profile does not enable the test mod exactly once.')
         if not profile.exists():
             create_autotest_profile(base, profile, marker, mod_name)
+        if args.game_hand:
+            set_game_hand(profile, args.game_hand)
     staged = {}
     for name, data in files.items():
         target = mod / name

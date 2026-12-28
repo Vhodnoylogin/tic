@@ -26,7 +26,8 @@ def active(runtime, edition, image, digest):
                 or 'test_TIC_Workshop_' + edition.upper() not in config['required_mods']):
             continue
         game = state['game']
-        if Path(game['path']) != image or not game['pid'] or not game['birth']:
+        if (Path(game['path']) != image or type(game['pid']) is not int or not 0 < game['pid'] < 2**32
+                or type(game['birth']) is not int or game['birth'] <= 0):
             raise ValueError('Different game image')
         step = state.get('activeScenarioStep') or {}
         index = step.get('index')
@@ -38,10 +39,33 @@ def active(runtime, edition, image, digest):
     return candidates[0] if candidates else None
 
 
-def birth_time(pid):
-    command = f'(Get-Process -Id {int(pid)}).StartTime.ToUniversalTime().ToFileTimeUtc()'
-    return int(subprocess.check_output(['powershell.exe', '-NoProfile', '-Command', command],
-                                       timeout=5, creationflags=subprocess.CREATE_NO_WINDOW))
+def birth_time(pid, image):
+    """Match the executable and the probe's FILETIME on one read-only handle."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    api = c.WinDLL('kernel32', use_last_error=True)
+    api.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+    api.OpenProcess.restype = w.HANDLE
+    api.CloseHandle.argtypes = [w.HANDLE]
+    api.GetProcessTimes.argtypes = [w.HANDLE] + [c.POINTER(w.FILETIME)]*4
+    api.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)]
+    handle = api.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        raise c.WinError(c.get_last_error())
+    try:
+        created, exit_time, kernel, user = (w.FILETIME() for _ in range(4))
+        if not api.GetProcessTimes(handle, c.byref(created), c.byref(exit_time), c.byref(kernel), c.byref(user)):
+            raise c.WinError(c.get_last_error())
+        path = c.create_unicode_buffer(32768)
+        capacity = w.DWORD(len(path))
+        if not api.QueryFullProcessImageNameW(handle, 0, path, c.byref(capacity)):
+            raise c.WinError(c.get_last_error())
+        if Path(path.value).resolve(strict=True) != image:
+            raise ValueError('Different running executable')
+        return (created.dwHighDateTime << 32) | created.dwLowDateTime
+    finally:
+        api.CloseHandle(handle)
 
 
 def probe(pid, created, index, serial):
@@ -112,7 +136,7 @@ def has_picture(pixels, size):
     return False
 
 
-def validate_intervals(intervals, steps, probe_mode):
+def validate_intervals(intervals, steps, probe_mode, delays=()):
     if not intervals or (probe_mode and len(intervals) > 18):
         raise ValueError('Use at most 18 QASmoke requests per process')
     previous = -1
@@ -120,6 +144,13 @@ def validate_intervals(intervals, steps, probe_mode):
         if not previous < low <= high < steps:
             raise ValueError('Expected ordered, disjoint intervals within the selected scenario')
         previous = high
+    starts = {low for low, _ in intervals}
+    offsets = {}
+    for first, milliseconds in delays:
+        if first not in starts or first in offsets or milliseconds < 0:
+            raise ValueError('Expected one non-negative delay per selected interval start')
+        offsets[first] = milliseconds
+    return offsets
 
 
 def watch(args):
@@ -127,7 +158,7 @@ def watch(args):
     scenario = (job / 'scenario.json').read_bytes()
     script = json.loads(scenario)
     name = script['name']
-    validate_intervals(args.interval, len(script['steps']), not args.window_frames)
+    delays = validate_intervals(args.interval, len(script['steps']), not args.window_frames, args.delay_ms)
     edition = {'skyrimse.exe': 'se', 'skyrimvr.exe': 'vr'}[image.name.lower()]
     if not name.startswith('TIC workshop ' + edition) or (edition == 'vr' and not args.window_frames):
         raise ValueError('Mismatched scenario or capture method')
@@ -151,13 +182,20 @@ def watch(args):
             raise RuntimeError('Game changed during capture')
         owner = live[:3]
         run, pid, birth = owner
-        created = birth_time(pid)
-        if abs(created - birth) > 64:
-            raise RuntimeError('Different process start')
+        delay = delays.get(low, 0)
+        if delay and live[3] <= high:
+            # Let the animation reach the selected phase. Never extend the
+            # action or delay the game. Recheck ownership before sampling.
+            if time.monotonic() + delay/1000 >= deadline:
+                raise TimeoutError('Frame delay exceeds the remaining observation time')
+            time.sleep(delay/1000)
         current = active(runtime, edition, image, digest)
         if not current or current[:3] != owner or not low <= current[3] <= high:
             print('Missed interval', low, high, flush=True)
             continue
+        created = birth_time(pid, image)
+        if abs(created - birth) > 64:
+            raise RuntimeError('Different process start')
         if args.window_frames:
             raw, size, layout = window(args.window_frames, job, image, pid, created, low, size)
         else:
@@ -172,7 +210,7 @@ def watch(args):
             print('Blank client area', low, high, flush=True)
             continue
         with (job / f'frame-{low}.json').open('x', encoding='utf-8') as file:
-            json.dump(dict(run=run, start=current[3], end=after[3], path=str(raw), size=size,
+            json.dump(dict(run=run, start=current[3], end=after[3], delayMs=delay, path=str(raw), size=size,
                            layout=layout, sha256=sha256(pixels).hexdigest()), file)
         print(run, current[3], after[3], layout, size, flush=True)
 
@@ -184,6 +222,8 @@ if __name__ == '__main__':
     parser.add_argument('--game', required=True, type=Path, help='Exact SkyrimSE.exe or SkyrimVR.exe path')
     parser.add_argument('--window-frames', type=Path, help='Use Autotest window_frames.exe instead of TICFrameProbe')
     parser.add_argument('--interval', nargs=2, type=int, action='append', required=True, metavar=('FIRST', 'LAST'))
+    parser.add_argument('--delay-ms', nargs=2, type=int, action='append', default=[], metavar=('FIRST', 'MS'),
+                        help='Delay only this interval’s observation after reaching its first eligible step')
     # The installed 0.5.1 runner can itself wait 30 minutes for a queue slot.
     parser.add_argument('--timeout', type=float, default=2400,
                         help='Seconds for the queue, game startup and requested intervals combined (default 2400)')

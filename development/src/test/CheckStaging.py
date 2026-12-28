@@ -25,6 +25,9 @@ def run(edition, fixture):
     (template / 'template.skse').write_bytes(b'fixture')
     (template / 'modlist.txt').write_text('# order\n+Test platform\n-Optional\n+Base\n')
     (template / 'plugins.txt').write_text('*Fixture.esm\n')
+    game_prefs = (b'\xef\xbb\xbf[VRInput]\r\n  bLeftHandedMode = 0 ; keep this\r\n'
+                  b'[Display]\r\nbOther=0\r\n; bLeftHandedMode=1\r\n')
+    (template / 'SkyrimPrefs.ini').write_bytes(game_prefs)
     contents.mkdir()
     before = {p:p.read_bytes() for p in template.rglob('*') if p.is_file()}
     output = home / ('TIC Workshop ' + edition)
@@ -106,7 +109,37 @@ def run(edition, fixture):
         check_copy(good, ok=False)
         check_copy(good, '--left-handed')
         assert 'LeftHanded=1' in (mod/'SKSE/Plugins/TIC.ini').read_text()
+        # Skyrim's controller setting is independent from TIC's tool hand.
+        prefs = output / 'SkyrimPrefs.ini'
+        invoke('--left-handed', '--game-hand', 'left', '--trace')
+        assert prefs.read_bytes() == game_prefs.replace(b'= 0', b'= 1')
+        check_copy(good, '--left-handed')
+        invoke('--game-hand', 'right', '--left-handed', '--trace')
+        assert prefs.read_bytes() == game_prefs
+        check_copy(good, '--left-handed')
+        invoke('--game-hand', 'left', '--trace')
+        assert prefs.read_bytes() == game_prefs.replace(b'= 0', b'= 1')
+        check_copy(good)
+        for bad in (b'[Other]\nbLeftHandedMode=1\n', b'[VRInput]\n', game_prefs * 2,
+                    game_prefs + b'bLeftHandedMode=1\n', game_prefs.replace(b'= 0', b'= 2')):
+            prefs.write_bytes(bad)
+            invoke('--game-hand', 'left', ok=False)
+            assert prefs.read_bytes() == bad
+        prefs.write_bytes(game_prefs)
+        try:
+            shared_prefs = fixture / 'shared-prefs.ini'
+            shared_prefs.hardlink_to(prefs)
+        except PermissionError:
+            print('VR prefs hardlink fixture unavailable')
+        else:
+            invoke('--game-hand', 'left', ok=False)
+            assert shared_prefs.read_bytes() == game_prefs
+            shared_prefs.unlink()
+        invoke('--base-profile', output.name, '--game-hand', 'left', ok=False)
+        assert prefs.read_bytes() == game_prefs
+        assert all(p.read_bytes() == data for p, data in before.items())
     else:
+        invoke('--game-hand', 'left', ok=False)
         invoke('--left-handed', ok=False)
         assert 'LeftHanded=0' in (mod/'SKSE/Plugins/TIC.ini').read_text()
     invoke()

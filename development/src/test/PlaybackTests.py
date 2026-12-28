@@ -1,8 +1,12 @@
 """Offline regression cases for TIC's scenario generator and evidence checks."""
 import json
+import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import AutotestScenarios as scenarios
 import ObserveFrames as frames
@@ -35,6 +39,59 @@ class PlaybackTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replay.check_tracked_pair(expected, dict(response, frame=dict(actual, originCode=0)))
 
+    def test_native_controller_setting_is_independent_and_stable(self):
+        idle = scenarios.track('Read hands')
+        for hand, mode in (('left', True), ('right', False)):
+            sequence = [idle, idle, scenarios.game_hand(hand, 'before'), idle,
+                        scenarios.game_hand(hand, 'after')]
+            reply = {'called': True, 'returned': mode}
+            reads = {(2, 'papyrus'):reply, (4, 'papyrus'):reply}
+            self.assertEqual(replay.skyrim_game_hand(sequence, reads), hand)
+            self.assertIs(sequence[2]['assert'][1]['equals'], mode)
+            self.assertIsNone(replay.skyrim_game_hand(sequence[:2], {}))
+            with self.assertRaises(ValueError):
+                replay.skyrim_game_hand(sequence[:-1], reads)
+            for change in ({'returned': not mode}, {'returned': int(mode)}, {'called': False}):
+                reads[4, 'papyrus'] = dict(reply, **change)
+                with self.assertRaises(ValueError):
+                    replay.skyrim_game_hand(sequence, reads)
+
+    def test_grip_release_requires_two_clean_button_reads_and_a_settled_pose(self):
+        def observed(frame):
+            copy = json.loads(json.dumps(frame))
+            for i, role in enumerate(('hmd', 'left', 'right')):
+                copy[role].update(index=i, available=True, connected=True, valid=True, trackingResult=200)
+            return dict(frame=copy, device='vrTrackedSet', action='observe')
+
+        for forge in (False, True):
+            steps = list(scenarios.gesture(forge, False))
+            held, neutral = (steps[i]['args']['frame'] for i in (2, 5))
+            first, settled = observed(neutral), observed(neutral)
+            validate = replay.check_neutral_release
+            self.assertFalse(validate(neutral, held, first, settled))
+            for role in ('left', 'right'):
+                first['frame'][role]['matrix'] = held[role]['matrix']
+            self.assertTrue(validate(neutral, held, first, settled))
+            reads = {(4, 'driver'): {'controlsNeutral': True}, (6, 'input'): first, (7, 'input'): settled}
+            self.assertTrue(replay.release_sample(steps, reads, 6))
+            with self.assertRaises(ValueError):
+                replay.release_sample(steps[:7] + [steps[0]] + steps[7:], reads, 6)
+            reads[4, 'driver']['controlsNeutral'] = False
+            with self.assertRaises(ValueError):
+                replay.release_sample(steps, reads, 6)
+            for a, b in ((observed(held), settled), (first, first), (settled, first)):
+                with self.assertRaises(ValueError):
+                    validate(neutral, held, a, b)
+            for field, value in (('matrix', neutral['left']['matrix']),
+                                 ('matrix', [2] * 12), ('controller', held['left']['controller']),
+                                 ('valid', False)):
+                broken = json.loads(json.dumps(first))
+                broken['frame']['left'][field] = value
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    validate(neutral, held, broken, settled)
+            with self.assertRaises(ValueError):
+                validate(held, neutral, first, settled)
+
     def test_read_receiver_before_waiting_for_driver(self):
         for still in (False, True):
             steps = list(scenarios.finish_potion(still, left_handed=True))
@@ -57,15 +114,20 @@ class PlaybackTests(unittest.TestCase):
                           display.replace('30%', '0%'), 'Take | Release to cancel'):
             with self.assertRaises(ValueError):
                 replay.confirmation_progress('Preview bottle', malformed)
-        complete = [('L', 0), ('L', 1), ('L', 3), ('R', 2), ('R', 0)]
+        complete = {'forge': [('L', 0), ('L', 1), ('R', 2), ('R', 0)],
+                    'alchemy': [('L', 0), ('L', 1), ('L', 3)]}
         products = ['12EB7', '3EAFA']
         replay.check_pose_coverage(None, True, products)
-        replay.check_pose_coverage(dict(poses=complete), True, products)
-        for omit in complete:
-            with self.assertRaises(ValueError):
-                replay.check_pose_coverage(dict(poses=[p for p in complete if p != omit]), True, products)
+        replay.check_pose_coverage(dict(posesByStation=complete), True, products)
+        # An observed hammer grip must never substitute for a missing
+        # knife, pestle or spoon grip in the second station.
+        for station, poses in complete.items():
+            for omit in poses:
+                partial = dict(complete, **{station: [p for p in poses if p != omit]})
+                with self.assertRaises(ValueError):
+                    replay.check_pose_coverage(dict(posesByStation=partial), True, products)
         with self.assertRaises(ValueError):
-            replay.check_pose_coverage(dict(poses=complete), False, products)
+            replay.check_pose_coverage(dict(posesByStation=complete), False, products)
 
     def test_clear_result_view(self):
         for left in (True, False):
@@ -124,6 +186,25 @@ class PlaybackTests(unittest.TestCase):
         for change in (dict(kind='input'), dict(ok=False), dict(ms=100), dict(elapsedMs=5200)):
             with self.assertRaises(ValueError):
                 replay.check_wait(step, dict(response, results=[{**part, **change}]))
+
+    def test_sword_passes_reach_both_ends(self):
+        steps = list(scenarios.forge_desktop(sword=True))
+        contacts = [(-11,0), (-8,0), (-4,1), (0,1), (4,1), (8,2), (11,2)]
+        rows = []
+        for s in steps:
+            if s['name'].startswith(('First pass ', 'Blow ')):
+                face, index = s['name'].split()[-2:]
+                pos, zone = contacts[int(index)]
+                if face == 'B':
+                    pos, zone = -pos, 5-zone
+                rows.append(f'TIC strike {len(rows)+1} y={pos:.2f} zone={zone} force=0.55 heat=0.75 steady=true')
+        log = '\n'.join(rows)
+        self.assertEqual(replay.sword_passes(log, steps), {'A':[4,4,4], 'B':[4,4,4]})
+        for broken in (log.replace('zone=0', 'zone=3', 1), log.replace('heat=0.75','heat=0.30',1),
+                       log.replace('y=11.00', 'y=4.00', 1), '\n'.join(rows[1:]),
+                       '\n'.join(rows[:12] + rows[-2:] + rows[12:-2])):
+            with self.assertRaises(ValueError):
+                replay.sword_passes(broken, steps)
 
     def test_craft_receipt(self):
         log = 'TIC crafted Iron sword using 0005ACE4 x2 and 000800E4'
@@ -297,6 +378,17 @@ class PlaybackTests(unittest.TestCase):
             self.assertEqual(swapped[action]['left'], ordinary[action]['right'])
             self.assertGreater(swapped[action]['right']['matrix'][3], 0)
 
+    def test_hammer_clear_of_the_gap_markers(self):
+        for left in (True, False):
+            poses = {s['name']:s['args']['frame'] for s in scenarios.finish_weapon(True, gaps=True, left_handed=left)
+                     if s['tool'] == 'driver' and s['args']['action'] == 'publish'}
+            tool, support = ('left', 'right') if left else ('right', 'left')
+            centre = poses['Raise A 0']
+            for sample in ('Inspect gaps', 'Check shape'):
+                self.assertEqual(poses[sample][support], centre[support])
+                shift = poses[sample][tool]['matrix'][3] - centre[tool]['matrix'][3]
+                self.assertAlmostEqual(shift * 70 / .78, -18 if left else 18)
+
     def test_left_hand_sword_and_wine(self):
         sword = list(scenarios.finish_weapon(True, gaps=True, left_handed=True))
         wine = list(scenarios.finish_potion(True, 'magicka', left_handed=True))
@@ -385,6 +477,20 @@ class PlaybackTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replay.check_placements(first, False)
 
+    def test_grip_hold_and_release_before_placement(self):
+        begin = 'TIC grips=2 sneak=false playerZ=4506.52 headZ=4629.60 eyeHeight=123.08\n'
+        held = 'TIC grip held sneak=true playerZ=4506.52 headZ=4611.60 eyeHeight=105.08\n'
+        release = begin.replace('grips=2', 'grips=0')
+        enter = 'TIC entered forge\n'
+        valid = begin + held + release + enter
+        self.assertEqual(replay.check_gestures(valid, 1),
+                         dict(gestures=1, sneakingOnHold=1, sneakingOnRelease=0,
+                              sampledPlayerZSpread=0, sampledEyeHeightSpread=18))
+        for bad in (held + release, begin + held + enter + release, begin + held,
+                    valid.replace('105.08', '123.08'), valid + valid, begin + held + held + release):
+            with self.assertRaises(ValueError):
+                replay.check_gestures(bad, 1)
+
     def test_finger_ownership(self):
         log = ('TIC VRIK tool grip available build=80700\nTIC entered forge\n'
                'TIC fingers hand=R pose=1\nTIC fingers hand=L pose=2\n'
@@ -430,7 +536,8 @@ class PlaybackTests(unittest.TestCase):
                            dict(configuration={**config, 'runtime': str(runtime/'other')})):
                 write(**change)
                 self.assertIsNone(read())
-            for game_change in (dict(path=str(runtime / 'SkyrimSE.exe')), dict(pid=0), dict(birth=0)):
+            for game_change in (dict(path=str(runtime / 'SkyrimSE.exe')), dict(pid=0), dict(birth=0),
+                                dict(pid=True), dict(pid=2**32), dict(birth=-1)):
                 write(game={**game, **game_change})
                 with self.assertRaises(ValueError):
                     read()
@@ -438,6 +545,15 @@ class PlaybackTests(unittest.TestCase):
             write(id='second')
             with self.assertRaises(ValueError):
                 read()
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process identity')
+    def test_observer_process_identity(self):
+        image = Path(sys.executable).resolve(strict=True)
+        created = frames.birth_time(os.getpid(), image)
+        self.assertGreater(created, 0)
+        self.assertEqual(frames.birth_time(os.getpid(), image), created)
+        with self.assertRaises(ValueError):
+            frames.birth_time(os.getpid(), image.with_name('other.exe'))
 
     def test_blank_capture(self):
         width, height = 32, 24
@@ -457,6 +573,37 @@ class PlaybackTests(unittest.TestCase):
             self.assertTrue(frames.has_picture(sample, size))
         with self.assertRaises(ValueError):
             frames.has_picture(pixels[:-1], size)
+
+    def test_observe_in_middle_of_animation(self):
+        ranges = [(7, 9), (11, 14)]
+        self.assertEqual(frames.validate_intervals(ranges, 15, False, [(7, 725)]), {7: 725})
+        for delays in ([(7, -1)], [(11, 800), (11, 0)], [(8, 20)], [(10, 400)]):
+            with self.assertRaises(ValueError):
+                frames.validate_intervals(ranges, 15, False, delays)
+
+    def test_delay_rechecks_owner_and_step_before_capture(self):
+        with TemporaryDirectory(dir=Path.cwd()) as temp:
+            job = Path(temp)
+            image = job / 'SkyrimSE.exe'
+            image.touch()
+            (job / 'scenario.json').write_text(json.dumps({'name': 'TIC workshop se', 'steps': [{}, {}]}))
+            args = SimpleNamespace(job=job, runtime=job, game=image, interval=[(0, 0)],
+                                   delay_ms=[(0, 850)], window_frames=None, timeout=3)
+            before = ('attempt', 62, 1700, 0)
+            for after in (None, ('attempt', 62, 1700, 1), ('other', 62, 1800, 0)):
+                with (patch.object(frames, 'active', side_effect=[before, after]),
+                      patch.object(frames.time, 'sleep') as delay, patch('builtins.print'),
+                      patch.object(frames, 'birth_time') as birth, patch.object(frames, 'probe') as probe):
+                    frames.watch(args)
+                    delay.assert_called_once_with(.85)
+                    birth.assert_not_called()
+                    probe.assert_not_called()
+            with (patch.object(frames, 'active', return_value=before),
+                  patch.object(frames.time, 'sleep'), patch.object(frames, 'birth_time', return_value=2700),
+                  patch.object(frames, 'probe') as probe, self.assertRaisesRegex(RuntimeError, 'process start')):
+                frames.watch(args)
+            probe.assert_not_called()
+            self.assertFalse(list(job.glob('frame-*.json')))
 
     def test_frame_capture_intervals(self):
         frames.validate_intervals([(0, 1), (3, 3)], 4, True)

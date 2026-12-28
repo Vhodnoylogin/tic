@@ -58,6 +58,12 @@ def desktop():
         yield closed('Hidden ' + title)
 
 
+def game_hand(hand, when):
+    return step('Skyrim VR controller mode ' + when, 'papyrus',
+                {'action':'call', 'script':'Utility', 'function':'GetINIBool',
+                 'args':['bLeftHandedMode:VRInput']}, equals('called', True), equals('returned', hand == 'left'))
+
+
 def track(name):
     return step(name, 'input', {'action':'observe', 'device':'vrTrackedSet'})
 
@@ -208,12 +214,12 @@ def finish_weapon(sword, *, gaps=False, left_handed=False):
     yield from supply(ingredients, products)
     yield from gesture(True, True)
 
-    def move(name, x, y, z, hold=0, flip=False, select=False, before_release=()):
+    def move(name, x, y, z, hold=0, flip=False, select=False, before_release=(), *, hammer_x=0):
         # Grip is 40 behind the billet. Overshoot the contact planes to
         # tolerate small changes in virtual headset height on new game.
         left = hand(True, x, -40, -5, 0, TRIGGER if flip else 0)
         button = TRIGGER if select else GRIP if hold and not flip else 0
-        right = hand(True, 0, y-20, z, 0, button)
+        right = hand(True, hammer_x, y-20, z, 0, button)
         if left_handed:
             # The forge mirrors its anchor, fire and bath. The entry gesture
             # still selects the station by physical left vs right hand height.
@@ -240,13 +246,15 @@ def finish_weapon(sword, *, gaps=False, left_handed=False):
                 yield from move(f'{name} {face} {y}', 0, y, height)
         yield hud('Coverage ' + face, 'Near 100% / Mid 100% / Tip 100%')
     if gaps:
-        yield from move('Inspect gaps', 0, 0, 22, 1.6)
+        # Park the raised hammer beside the face while looking at the two
+        # guide marks. A centred tool covers one of them in the VR mirror.
+        yield from move('Inspect gaps', 0, 0, 22, 1.6, hammer_x=18)
         yield hud('Gap advice', 'Strike between blue marks')
         yield from move('Heat for repair', -46, 0, 22, 2.2)
         for y in (-9, -4, 4, 9):
             for name, height in STROKE:
                 yield from move(f'Repair {name} {y}', 0, y, height)
-        yield from move('Check shape', 0, 0, 22, .7)
+        yield from move('Check shape', 0, 0, 22, 1.1, hammer_x=18)
         yield hud('Ready after repair', 'Quench on left' if left_handed else 'Quench on right')
     yield from move('Heat for quench', -46, 0, 22, 2.2)
     yield hud('Before quench', 'Face B')
@@ -486,10 +494,11 @@ def forge_desktop(practice=False, sword=False):
     if sword:
         yield key('Choose sword', 18, 300)
         yield hud('Check sword', 'Iron sword')
-    # Shorter slides spread sword blows into the gaps on both faces.
-    # At the measured Core cadence each small slide takes about four frames.
+    # Cross well into the far zone before the last two blows on each face.
+    # Six 80 ms taps under Core could stop at Y=6.3, leaving just one
+    # off-beat and one timed strike on tip B (97% of the required work).
     pattern = (2, 2, 1, 2, 1, 2, 2) if sword else (1, 1, 1, 1, 1)
-    present, slide, hit = (435, 80, 355) if sword else (380, 170, 435)
+    present, slide, hit = (435, 105, 355) if sword else (380, 170, 435)
     yield key('Go left', 30, 1420)
     yield pause('Wait at the fire', 5500 if sword else 3800)
     yield key('Bring to centre', 32, 1420)
@@ -692,8 +701,12 @@ def main():
                                          'vr-gaps', 'vr-left', 'vr-workshop-magicka', 'vr-left-magicka',
                                          'vr-left-stamina'))
     parser.add_argument('--out', required=True, type=Path)
+    parser.add_argument('--game-hand', choices=('left', 'right'),
+                        help='Assert Skyrim VR controller mode before and after tool use')
     args = parser.parse_args()
     vr = args.case.startswith('vr')
+    if args.game_hand and not vr:
+        parser.error('--game-hand requires a VR scenario')
     cell = 'RealmLorkhan' if vr else 'QASmoke'
     steps = [step('Check test world', 'inspect', {'kind':'scene'}, equals('playerLoaded',True),
                   equals('cell.editorId',cell))]
@@ -703,6 +716,8 @@ def main():
         scenario['startMode'] = 'new-game'
         steps.append(step('Verify tracking', 'input', {'device': 'vrTrackedSet', 'action': 'observe'},
                           *(equals('frame.' + device + '.valid', True) for device in ('hmd','left','right'))))
+        if args.game_hand:
+            steps.append(game_hand(args.game_hand, 'before'))
         if args.case == 'vr':
             steps.extend(vr_actions())
         elif args.case in ('vr-gaps', 'vr-workshop-magicka', 'vr-left-magicka'):
@@ -721,6 +736,8 @@ def main():
             steps.extend(finish_weapon(sword=alternate, left_handed=left))
             steps.extend(finish_potion(distil=alternate, left_handed=left))
         steps.append(step('Release driver', 'driver', {'action':'release'}))
+        if args.game_hand:
+            steps.append(game_hand(args.game_hand, 'after'))
     else:
         steps.append(step('Confirm keyboard', 'input', {'action': 'capabilities'},
                           equals('capabilities.keyboard.ready', True),

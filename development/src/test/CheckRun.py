@@ -31,6 +31,12 @@ def observations(path):
     return rows
 
 
+def same_pose(a, b):
+    # Inputs use metres and the readback is float32. A tolerance
+    # of 0.1 mm covers rounding without accepting the adjacent stroke.
+    return len(a) == len(b) == 12 and all(abs(x-y) <= 1e-4 for x, y in zip(a, b))
+
+
 def check_tracked_pair(published, observed):
     """Compare the requested driver pose with DevBench's in-game OpenVR read."""
     require(observed['device'] == 'vrTrackedSet' and observed['action'] == 'observe',
@@ -48,15 +54,72 @@ def check_tracked_pair(published, observed):
         require(actual.get('trackingResult') == 200
                 and all(actual[key] is True for key in ('valid', 'available', 'connected')),
                 f'{name} was not tracked')
-        # The input uses metres and the readback is float32. A tolerance
-        # of 0.1 mm covers rounding without accepting the adjacent stroke.
-        a, b = expected['matrix'], actual['matrix']
-        require(len(a) == len(b) == 12 and all(abs(x-y) <= 1e-4 for x, y in zip(a, b)),
+        require(same_pose(expected['matrix'], actual['matrix']),
                 f'Unexpected {name} transform')
         if name != 'hmd':
             for button in ('pressed', 'touched', 'axes'):
                 require(expected['controller'][button] == actual['controller'][button],
                         f'Unexpected {name} {button}')
+
+
+def check_neutral_release(neutral, grip, first, settled):
+    """Check both button-up immediately and a settled pose before the next action."""
+    hands = ('left', 'right')
+    for role in hands:
+        control = neutral[role]['controller']
+        require(control['pressed'] == control['touched'] == 0 and
+                all(x == y == 0 for x, y in control['axes']) and
+                grip[role]['controller']['pressed'] == 4, 'Expected a two-grip release')
+    check_tracked_pair(neutral, settled)
+    # The OpenVR controller state may already be neutral while both poses
+    # still show the immediately preceding grip. Reject mixtures and account
+    # for this separately from immediate matches. No retries for tool input.
+    delayed = any(not same_pose(first['frame'][role]['matrix'], neutral[role]['matrix'])
+                  for role in hands)
+    expected = dict(neutral)
+    if delayed:
+        for role in hands:
+            expected[role] = dict(neutral[role], matrix=grip[role]['matrix'])
+    check_tracked_pair(expected, first)
+    return delayed
+
+
+def release_sample(steps, answers, index):
+    """Allow one pose transition only at the existing two-read grip boundary."""
+    label = steps[index-1]['name'].removeprefix('Hold neutral ')
+    group = steps[index-4:index+2]
+    require([s['name'] for s in group] == [p + label for p in
+            ('Grip ', 'Observe grip ', 'Lease expired ', 'Hold neutral ',
+             'Observe released ', 'Wait for placement ')], 'Missing grip sequence')
+    grip, before, status, neutral, first, settled = group
+    require(grip['tool'] == neutral['tool'] == 'driver' and
+            grip['args']['action'] == neutral['args']['action'] == 'publish' and
+            before['tool'] == first['tool'] == settled['tool'] == 'input' and
+            before['args'] == first['args'] == settled['args'] == {'device': 'vrTrackedSet', 'action': 'observe'} and
+            status['tool'] == 'driver' and status['args']['action'] == 'status' and
+            answers[index-2, 'driver']['controlsNeutral'] is True,
+            'Expected adjacent grip and release observations')
+    return check_neutral_release(neutral['args']['frame'], grip['args']['frame'],
+                                 answers[index, 'input'], answers[index+1, 'input'])
+
+
+def skyrim_game_hand(steps, answers):
+    """Keep the native controller preference separate from TIC's physical tool hand."""
+    readings = []
+    for i, step in enumerate(steps):
+        if step['tool'] != 'papyrus' or step['args'].get('function') != 'GetINIBool':
+            continue
+        require(step['args']['script'] == 'Utility' and step['args']['args'] == ['bLeftHandedMode:VRInput'],
+                'Wrong Skyrim controller setting')
+        response = answers[i, 'papyrus']
+        require(response['called'] is True and type(response['returned']) is bool,
+                'Missing Skyrim controller setting')
+        readings.append((i, response['returned']))
+    if not readings:
+        return None
+    require(readings == [(2, readings[0][1]), (len(steps)-1, readings[0][1])],
+            'Skyrim controller mode missing or changed during play')
+    return 'left' if readings[0][1] else 'right'
 
 
 def check_wait(action, response):
@@ -204,6 +267,30 @@ def check_forging(log, case, received):
     return total, [fit for _, fit in completed]
 
 
+def sword_passes(log, steps):
+    """Compare the two SE sword passes to the actual contacts before quenching."""
+    names = [s['name'] for s in steps if s['tool'] == 'input' and s['args'].get('key') == 'mouseLeft'
+             and s['args']['action'] == 'tap']
+    faces = [m[1] for name in names if (m := re.fullmatch(r'(?:First pass|Blow) ([AB]) \d+', name))]
+    strikes = re.findall(r'TIC strike \d+ y=(-?[\d.]+) zone=(\d+) force=([\d.]+) heat=([\d.]+) steady=(true|false)',
+                         log.split('TIC quenched:')[0])
+    require(len(strikes) == len(faces) and set(faces) == {'A', 'B'}, 'Missing desktop sword contacts')
+    groups = {'A': [], 'B': []}
+    for face, (position, zone, force, heat, _) in zip(faces, strikes):
+        require(float(force) == .55 and .45 <= float(heat) <= .95, 'Unworked desktop sword contact')
+        y, index = float(position), int(zone) - (3 if face == 'B' else 0)
+        # The runtime prints Y to two decimals. A hit on a boundary can round either way.
+        require(0 <= index <= 2 and -18.01 + index * 12 <= y <= -5.99 + index * 12,
+                'Wrong desktop sword face or zone')
+        groups[face].append(index)
+    counts = {}
+    for face, zones in groups.items():
+        require(zones == sorted(zones, reverse=face == 'B'), 'Unexpected sword slide direction')
+        counts[face] = [zones.count(zone) for zone in range(3)]
+        require(min(counts[face]) >= 2, 'Insufficient contacts on a sword zone')
+    return counts
+
+
 def vr_contacts(log, steps):
     """Match actual strike coordinates and faces with the intended stroke order."""
     expected = []
@@ -267,6 +354,39 @@ def check_placements(log, vr):
     return len(rows), spread
 
 
+def check_gestures(log, expected):
+    """Separate Vive grip side effects from the later, settled placement."""
+    pattern = re.compile(r'TIC (grips=[012]|grip held) sneak=(true|false) playerZ=(-?\d+\.\d+) '
+                         r'headZ=(-?\d+\.\d+) eyeHeight=(-?\d+\.\d+)\s*$')
+    pending = False
+    holds, releases, heights, eyes = [], [], [], []
+    last = None
+    for line in log.splitlines():
+        if 'TIC entered ' in line or 'TIC exited:' in line:
+            require(not pending, 'Station switched before releasing both grips')
+        match = pattern.search(line)
+        if not match:
+            continue
+        event, sneaking = match[1], match[2] == 'true'
+        player, head, eye = map(float, match.groups()[2:])
+        require(abs(head-player-eye) < .025, 'Inconsistent VR grip heights')
+        heights.append(player)
+        eyes.append(eye)
+        if event == 'grip held':
+            require(not pending and last == 'grips=2', 'Unpaired two-hand gesture')
+            pending = True
+            holds.append(sneaking)
+        else:
+            last = event
+            if event == 'grips=0' and pending:
+                pending = False
+                releases.append(sneaking)
+    require(not pending and len(holds) == expected == len(releases), 'Incomplete VR grip lifecycle')
+    return {'gestures': expected, 'sneakingOnHold': sum(holds), 'sneakingOnRelease': sum(releases),
+            'sampledPlayerZSpread': round(max(heights)-min(heights), 2) if heights else None,
+            'sampledEyeHeightSpread': round(max(eyes)-min(eyes), 2) if eyes else None}
+
+
 def check_fingers(log, vr, left_handed=False):
     """Check requested poses and releases. Only an actual frame can establish appearance."""
     build = re.search(r'TIC VRIK tool grip available build=(\d+)', log)
@@ -277,7 +397,7 @@ def check_fingers(log, vr, left_handed=False):
     tool = 'L' if left_handed else 'R'
     hands = {'L': 0, 'R': 0}
     station = None
-    poses = set()
+    stations = {'forge': set(), 'alchemy': set()}
     for line in log.splitlines():
         if 'TIC entered ' in line:
             require(station is None, 'Nested stations')
@@ -294,9 +414,11 @@ def check_fingers(log, vr, left_handed=False):
             else:
                 require(pose in (0, 1 if hand == tool else 2), 'Wrong forging hand')
             hands[hand] = pose
-            poses.add((hand, pose))
+            stations[station].add((hand, pose))
+    poses = stations['forge'] | stations['alchemy']
     require(station is None and not any(hands.values()) and poses, 'Missing hand restoration')
-    return {'build': int(build[1]), 'poses': sorted(poses)}
+    return {'build': int(build[1]), 'poses': sorted(poses),
+            'posesByStation': {kind: sorted(values) for kind, values in stations.items()}}
 
 
 def first_turn(text):
@@ -317,11 +439,11 @@ def check_pose_coverage(fingers, left_handed, received):
     if fingers is None:
         return
     tool, tongs = ('L', 'R') if left_handed else ('R', 'L')
-    poses = set(fingers['poses'])
+    poses = fingers['posesByStation']
     if any(item in BOTTLES for item in received):
-        require({(tool, 1), (tool, 3), (tool, 0)} <= poses, 'Incomplete vessel and handle poses')
+        require({(tool, 1), (tool, 3), (tool, 0)} <= set(poses['alchemy']), 'Incomplete vessel and handle poses')
     if any(item in ('1397E', '12EB7') for item in received):
-        require({(tool, 1), (tongs, 2), (tool, 0), (tongs, 0)} <= poses, 'Missing hammer or tongs')
+        require({(tool, 1), (tongs, 2), (tool, 0), (tongs, 0)} <= set(poses['forge']), 'Missing hammer or tongs')
 
 
 def verify(scenario_path, report_path):
@@ -357,9 +479,12 @@ def verify(scenario_path, report_path):
         require(re.search(r'TIC ready: VR=true .*?leftHand=' + str(left_handed).lower() + r'\b', log),
                 'The configured tool hand does not match this scenario')
     fingers = check_fingers(log, vr, left_handed)
+    gesture_count = sum(step['name'].startswith('Grip ') for step in script['steps'])
+    grips = check_gestures(log, gesture_count) if vr else None
 
     previews = {}
     checks = tracked_pairs = 0
+    delayed_releases = []
     held_left_frame = winding = None
     positions, received = [], []
     supplied, depleted, practice = {}, set(), {}
@@ -393,7 +518,14 @@ def verify(scenario_path, report_path):
             if vr and i and action['args'].get('device') == 'vrTrackedSet':
                 prior = script['steps'][i-1]
                 if prior['tool'] == 'driver' and prior['args']['action'] == 'publish':
-                    check_tracked_pair(prior['args']['frame'], response)
+                    if prior['name'].startswith('Hold neutral '):
+                        if release_sample(script['steps'], answers, i):
+                            delayed_releases.append(i)
+                    else:
+                        try:
+                            check_tracked_pair(prior['args']['frame'], response)
+                        except ValueError as error:
+                            raise ValueError(f"Step {i} {action['name']}: {error}") from error
                     tracked_pairs += 1
                     if prior['name'] == 'Keep only left trigger':
                         held_left_frame = prior['args']['frame']
@@ -490,7 +622,11 @@ def verify(scenario_path, report_path):
     require(checks > 0, 'No assertions')
     return {'run': directory.name, 'case': script['name'], 'steps': len(script['steps']),
             'assertions': checks, 'strikes': strikes, 'received': received, 'vrPlacements': placements,
-            'vrHeightSpread': spread, 'maxStrokeErrorY': deviation, 'trackedPairs': tracked_pairs, 'firstTurn': winding, 'previews': previews,
+            'vrHeightSpread': spread, 'grips': grips, 'maxStrokeErrorY': deviation, 'trackedPairs': tracked_pairs,
+            'immediatePairs': tracked_pairs - len(delayed_releases), 'delayedReleases': delayed_releases,
+            'skyrimGameHand': skyrim_game_hand(script['steps'], answers) if vr else None,
+            'firstTurn': winding, 'previews': previews,
+            'swordZones': sword_passes(log, script['steps']) if case == 'se-cycle' else None,
             'quenchFit': fits, 'bottleQuality': quality, 'verifiedAims': verified_aims, 'maxActorDrift': max_drift if reference_position else None,
             'sampledAttackStates': sorted(attack_states), 'vrik': fingers}
 
