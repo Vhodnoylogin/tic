@@ -47,13 +47,10 @@ def create_autotest_profile(base, profile, marker, mod_name):
     marker.write_text(AUTOTEST_MARKER + '\n', encoding='utf-8')
 
 
-def set_game_hand(profile, hand):
-    """Change only the existing Skyrim VR flag in the owned, local profile."""
-    path = profile / 'SkyrimPrefs.ini'
-    if (not path.is_file() or path.is_symlink() or path.stat().st_nlink != 1 or
-            path.resolve() != profile.resolve() / path.name):
-        raise SystemExit('Missing or linked local SkyrimPrefs.ini.')
-    data = path.read_bytes()
+def game_hand_bytes(data, hand):
+    """Prepare only the one changed byte before creating a profile."""
+    if hand not in ('left', 'right'):
+        raise ValueError('Unknown Skyrim hand')
     # Keep encoding, key spelling, whitespace, comments and all unrelated bytes.
     rows = data.splitlines(keepends=True)
     section, count, index = b'', 0, None
@@ -72,8 +69,15 @@ def set_game_hand(profile, hand):
     line = rows[index]
     digit = len(line) - len(line.partition(b'=')[2].lstrip())
     rows[index] = line[:digit] + (b'1' if hand == 'left' else b'0') + line[digit+1:]
-    updated = b''.join(rows)
-    if data != updated:
+    return b''.join(rows)
+
+
+def set_game_hand(profile, expected, updated):
+    path = profile / 'SkyrimPrefs.ini'
+    if (not path.is_file() or path.is_symlink() or path.stat().st_nlink != 1 or
+            path.resolve() != profile.resolve() / path.name or path.read_bytes() != expected):
+        raise SystemExit('Missing, linked or changed local SkyrimPrefs.ini.')
+    if expected != updated:
         path.write_bytes(updated)
     if path.read_bytes() != updated:
         raise SystemExit('Could not verify the local game hand.')
@@ -142,10 +146,16 @@ def main():
             raise SystemExit('Another enabled mod provides TIC.dll.')
         if profile.exists() and enabled.count(mod_name) != 1:
             raise SystemExit('Existing TIC profile does not enable the test mod exactly once.')
+        if args.game_hand:
+            prefs = candidate / 'SkyrimPrefs.ini'
+            if not prefs.is_file() or prefs.is_symlink() or prefs.resolve() != candidate.resolve() / prefs.name:
+                raise SystemExit('Expected a local SkyrimPrefs.ini in the test profile.')
+            original = prefs.read_bytes()
+            updated = game_hand_bytes(original, args.game_hand)
         if not profile.exists():
             create_autotest_profile(base, profile, marker, mod_name)
         if args.game_hand:
-            set_game_hand(profile, args.game_hand)
+            set_game_hand(profile, original, updated)
     staged = {}
     for name, data in files.items():
         target = mod / name

@@ -125,6 +125,55 @@ def lateral_extents(parts):
     return spans
 
 
+def check_gap_view(hammer, markers):
+    """Trace a centred blank through the actual VR inspection pose for each hand."""
+    from AutotestScenarios import finish_weapon
+    from CheckVirtualHands import local
+
+    # The inward tip and two outer ends of each chevron on gap.nif.
+    targets = []
+    for sign in (-1, 1):
+        part = [p for p in markers if sign*p[0] > 0]
+        targets.extend((min(part, key=lambda p: abs(p[0])), min(part, key=lambda p: p[1]),
+                        max(part, key=lambda p: p[1])))
+
+    def triangles(grip):
+        # Scene::Hammer for the horizontal tool, forward +Y and up +Z.
+        gx, gy, gz = grip
+        for name, (points, indices) in hammer.items():
+            turned = [(gx-y, gy+20+z, gz-x) for x, y, z in points]
+            for i, j, k in indices:
+                a = turned[i]
+                yield name, a, subtract(turned[j], a), subtract(turned[k], a)
+
+    count = 0
+    for left in (False, True):
+        moves = finish_weapon(True, gaps=True, left_handed=left)
+        inspect = next(step for step in moves if step['name'] == 'Inspect gaps')
+        hand = inspect['args']['frame']['left' if left else 'right']
+        x, y, z, *basis = local(hand, True, left)
+        if basis != [0, 1, 0, 0, 0, 1]:
+            raise ValueError('Update the hammer orientation for the inspection pose')
+        eyes = [(((7 if left else -7) + offset)/.78, -47/.78, 53/.78) for offset in (-2.3, 0, 2.3)]
+        parked = list(triangles((x, y, z)))
+        centred = list(triangles((0, y, z)))
+        old_hits = 0
+        for section in range(1, 32):
+            # The blue guide floats 0.38 above the stock. Use the nominal
+            # surface for each possible centre, before any deformation.
+            for dx, dy, dz in targets:
+                point = (dx, dy + (section-16)*36/32, dz + 3.38)
+                for eye in eyes:
+                    if obscured(eye, point, parked):
+                        raise ValueError(f'Hammer obscures a guide at section {section}, left={left}')
+                    count += 1
+                if not old_hits and obscured(eyes[1], point, centred):
+                    old_hits += 1
+        if not old_hits:
+            raise ValueError('The centred hammer should cover some guide positions')
+    return count
+
+
 def check_smithy(mesh, model):
     # The handle points along local +Z. Its striking face is +X.
     hammer, tongs, anvil = mesh('hammer'), mesh('tongs'), mesh('anvil')
@@ -171,6 +220,8 @@ def check_smithy(mesh, model):
             raise ValueError('Tongs pivot intersects the anvil after a flip')
 
     check_trough(mesh, sections)
+    rays = check_gap_view(hammer, mesh('gap')['Gap'][0])
+    print(f'Verified {rays} guide sightlines and centred hammer obstruction')
     print('Verified forge working face, bath and ripples' +
           (', hammer, tongs and three simulated profiles' if model else ''))
 

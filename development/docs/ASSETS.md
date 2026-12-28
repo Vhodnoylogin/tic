@@ -54,6 +54,15 @@ Coals occupy the hearth at Z=0. Brine reaches Z=3.45. The elliptical bath
 is longer along Y and shifted 5.2 units toward the far end. The grip side
 stays close while a centred sword fits inside after quenching at Y=28.
 The bath, anvil and hearth retain their original interaction coordinates.
+
+CheckBench.py reads both inspection poses from AutotestScenarios.py.
+For each hand it places the hammer as in Scene::Hammer and traces the
+two ends and inward tip of each blue chevron in gap.nif. The eye offsets
+are -2.3, 0 and 2.3 game units. At nominal surface height it tests all
+31 interior sections of a centred blank. The centred hammer must obscure
+at least one sample. The hammer held aside must clear all of them.
+This check excludes the avatar's hand, stock deformation and head motion.
+
 The stand, brick foundation, barrel and bench legs extend below the usual
 floor height to accommodate VR and desktop placement. Use level ground.
 No ground raycast, Havok collision or light source is attached to the fixtures.

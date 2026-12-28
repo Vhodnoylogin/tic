@@ -39,6 +39,14 @@ def run(edition, fixture):
         assert (proc.returncode == 0) == ok, proc.stderr
         return proc
 
+    if edition == 'VR':
+        # Invalid hand settings must not leave a half-created profile with no mod.
+        prefs = template / 'SkyrimPrefs.ini'
+        prefs.write_bytes(b'[VRInput]\r\nbLeftHandedMode=0\r\nbLeftHandedMode=1\r\n')
+        invoke('--game-hand', 'left', ok=False)
+        assert not output.exists() and not mod.exists()
+        prefs.write_bytes(game_prefs)
+
     # A damaged archive or undeclared payload must fail before profile creation.
     broken = fixture / 'invalid.zip'
     with ZipFile(ARCHIVE) as source:

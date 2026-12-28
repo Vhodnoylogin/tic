@@ -17,8 +17,9 @@ def local(hand, forge, left):
     return (*grip, -m[2], m[10], -m[6], m[1], -m[9], m[5])
 
 
-def sequence(steps, forge, left, cadence, publish_only=None):
+def sequence(steps, forge, left, cadence, publish_only=None, frozen=()):
     steps = list(steps)
+    prior = None
     for index, step in enumerate(steps):
         args = step['args']
         if step['tool'] != 'driver' or args['action'] != 'publish':
@@ -45,7 +46,11 @@ def sequence(steps, forge, left, cadence, publish_only=None):
                     if following['tool'] == 'driver':
                         break
                     duration += cadence - publish_only
-        yield (duration, primary, secondary, *local(tool, forge, left), *local(support, forge, left))
+        if step['name'] not in frozen:
+            prior = local(tool, forge, left)
+        if prior is None:
+            raise ValueError('No preceding tool pose')
+        yield (duration, primary, secondary, *prior, *local(support, forge, left))
 
 
 def cases(slow):
@@ -66,13 +71,32 @@ def cases(slow):
                     int(form, 16), 0, False, 4, 4, 10)
 
 
-def verify(executable, cadence, publish_only=None):
+def stale_poses():
+    """Exercise one pose still at the previous position, keeping buttons and time."""
+    for left in (False, True):
+        steps = list(scripts.finish_potion(True, 'magicka', left_handed=left))
+        expected = (0x3EAFA, 0, False, 4, 4, 10)
+        for prefix, missing in (('Knife ', (0, 0, False, 0, 0, 1)),
+                                ('Pestle ', (0, 0, False, 4, 0, 3))):
+            motions = [s['name'] for s in steps if s['tool'] == 'driver'
+                       and s['args']['action'] == 'publish' and s['name'].startswith(prefix)]
+            if len(set(motions)) != (40 if prefix == 'Knife ' else 30):
+                raise ValueError('Unexpected number of knife or pestle positions')
+            for name in motions:
+                yield name, left, False, steps, expected, {name}
+            # A completely stationary tool must leave the batch at that step.
+            yield 'all ' + prefix.strip(), left, False, steps, missing, set(motions)
+
+
+def verify(executable, cadence, publish_only=None, *, stale=False):
     problems = Counter()
     count = 0
-    for name, left, forge, actions, expected in cases(slow=cadence == .25 and publish_only is None):
+    plans = stale_poses() if stale else (
+        (*plan, ()) for plan in cases(slow=cadence == .25 and publish_only is None))
+    for name, left, forge, actions, expected, frozen in plans:
         if forge and publish_only is not None:
             continue
-        poses = list(sequence(actions, forge, left, cadence, publish_only))
+        poses = list(sequence(actions, forge, left, cadence, publish_only, frozen))
         rows = [(int(forge), int(left), len(poses)), *poses]
         payload = ''.join(' '.join(map(str, row)) + '\n' for row in rows)
         answers = subprocess.check_output([str(executable)], input=payload, text=True, timeout=15)
@@ -85,12 +109,12 @@ def verify(executable, cadence, publish_only=None):
             samples.add(point)
             actual = tuple(int(x) for x in (form, hits, gap, cuts, pounds, stage))
             if actual != expected:
-                problems[name, int(fps), actual, progress, fit] += 1
+                problems[name, 'left' if left else 'right', int(fps), actual, progress, fit] += 1
             count += 1
         if samples != {(fps, z) for fps in (30, 45, 60, 72, 90, 120, 144, 165, 180) for z in (-3.17, -2, 0, 2, 3.17)}:
             raise ValueError('Incomplete controller replay')
     if problems:
-        print(f'Mismatches at {cadence} s by case, fps, (form, hits, gap, cuts, pounds, step), progress, fit')
+        print(f'Mismatches at {cadence} s by case, hand, fps, (form, hits, gap, cuts, pounds, step), progress, fit')
         for key, failures in problems.most_common(15):
             print(key, failures)
         raise ValueError(f'{sum(problems.values())} of {count} virtual trajectories failed')
@@ -101,5 +125,6 @@ if __name__ == '__main__':
     model = Path(sys.argv[1]).resolve(strict=True)
     total = sum(verify(model, interval) for interval in (.075, .12, .20, .25))
     mixed = verify(model, .25, publish_only=.125)
-    print(f'{total} fixed and {mixed} mixed-interval trajectories passed with both hands, '
+    missed = verify(model, .25, publish_only=.125, stale=True)
+    print(f'{total} fixed, {mixed} mixed-interval and {missed} stale-pose checks passed with both hands, '
           'nine rates and five height offsets.')
