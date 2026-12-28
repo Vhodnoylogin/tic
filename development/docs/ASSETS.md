@@ -44,7 +44,10 @@ tangents as well as the geometry in the shipping ZIP.
 The billet has 594 vertices and 1184 triangles and uses exactly the simulation mesh's
 ordering. Its bottom is Z=0, X crosses the width and Y runs along its length. The anvil's
 working face is Z=0. The hammer head is centred at the origin and the grip
-extends to Z=-27. Tongs are attached to the billet pivot at (0,-17,1.5).
+extends to Z=-30.6. The leather continues past the tracked centre at Z=-20
+to support the smaller fingers. Tongs are attached to the billet pivot at
+(0,-17,1.5). The handles converge around the palm at local Y=-23 and stay
+within 2.1 units of the centreline throughout the grip.
 The rigid jaws extend to stock Y=-9 and grip the shoulders past the narrow
 tang. The pivot stays between the two resting planes when the blade flips.
 Coals occupy the hearth at Z=0. Brine reaches Z=3.45. The elliptical bath

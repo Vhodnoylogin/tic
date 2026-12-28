@@ -120,10 +120,10 @@ def build_smithy(build, box, rivet, horn):
     head = ([(z,y,-x) for x,y,z in v],[(z,y,-x) for x,y,z in n],t)
     build("hammer.nif",[
         ("TICHammerHead",head,"metal",{}),
-        ("TICHammerHandle",lathe(0,0,[(0,-27),(1.7,-27),(1.5,-25),(1.2,-13),
+        ("TICHammerHandle",lathe(0,0,[(0,-30.6),(1.7,-30.6),(1.5,-28.6),(1.2,-13),
                                       (1.5,-6),(1.45,4.4),(0,4.4)],12,wood_repeats=1),"wood",{"gloss":8}),
-        ("Grip",merge(band(0,0,-25+i*1.2,1.63,1.08,.36) for i in range(9)),"clay",{"gloss":6}),
-        ("Ferrules",merge([band(0,0,-26,1.8,1),band(0,0,-14.6,1.68,.8),band(0,0,-6,1.75,1.7)]),"brass",{}),
+        ("Grip",merge(band(0,0,-28.6+i*1.2,1.63,1.08,.36) for i in range(12)),"clay",{"gloss":6}),
+        ("Ferrules",merge([band(0,0,-29.6,1.8,1),band(0,0,-14.6,1.68,.8),band(0,0,-6,1.75,1.7)]),"brass",{}),
     ])
     build("anvil.nif", [
         ("TICAnvilFace",box((-12,-28,-5),(12,28,0)),"metal",{}),

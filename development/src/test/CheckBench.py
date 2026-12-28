@@ -148,16 +148,16 @@ def check_smithy(mesh, model):
             raise ValueError('Missing simulated blade sections')
         striking = bounds(hammer['TICHammerHead'][0])[0][1]
         low, high = bounds(hammer['Grip'][0])[2]
-        if point != (0, 20, -striking) or not low < -point[1] < high:
-            raise ValueError('Hammer contact or handle misses the tracked grip')
+        if point != (0, 20, -striking) or not low <= -point[1]-8 < -point[1]+5 <= high:
+            raise ValueError('Hammer strike plane or wrapped grip does not cover the hand')
         if grip != (0, -40, 1.5):
             raise ValueError('Support hand is not centred between the handles')
         for side, sign in (('Left', -1), ('Right', 1)):
             # The tongs are attached to the stock at (0,-17,1.5).
             jaw = tongs[f'TICTongs{side}0'][0]
-            bar = bounds(tongs[f'TICTongs{side}2'][0])
-            if not bar[1][0] < grip[1]+17 < bar[1][1] or any(x*sign >= 0 for x in bar[0]):
-                raise ValueError('Tongs do not surround the support grip')
+            bar = bounds(tongs[f'TICTongs{side}3'][0])
+            if not bar[1][0] < grip[1]+17 < bar[1][1] or any(not -2.1 <= x*sign < 0 for x in bar[0]):
+                raise ValueError('Tongs extend outside the support grip')
             reach = min(sign*x for x, _, _ in jaw)
             span, thickness = bounds(jaw)[1:]
             if not thickness[0] < 0 < thickness[1]:

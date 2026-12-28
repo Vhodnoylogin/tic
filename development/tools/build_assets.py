@@ -378,7 +378,9 @@ def main():
         segments = [
             ((sign*3.6,8,z),(sign*3.6,-4,z),1.3,1.4),
             ((sign*3.6,-4,z),(-sign*2.8,-14,z),1.5,1.2),
-            ((-sign*2.8,-14,z),(-sign*5.5,-35,z),1.6,1.2),
+            # Draw the reins together under the palm at local Y=-23.
+            ((-sign*2.8,-14,z),(-sign*1.12,-19,z),1.52,1.28),
+            ((-sign*1.12,-19,z),(-sign*1.3,-35,z),1.55,1.36),
         ]
         for i, (start,end,width,depth) in enumerate(segments):
             tongs.append(("TICTongs"+label+str(i),bar(start,end,width,depth),"metal",{}))
