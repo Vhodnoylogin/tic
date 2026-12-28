@@ -36,7 +36,14 @@ TIC versions. Keep the supplied meshes and textures loose. No ESP is needed.
 Use **F8** for the forge and **F7** for the apothecary. In VR, sheathe your weapons
 and hold both grips for 1.2 seconds. Raise the left hand for forging or the right
 for brewing, then release both. To use the hammer and brewing tools in your left
-hand, set `LeftHanded=1` in `SKSE/Plugins/TIC.ini` before starting Skyrim.
+hand, set `LeftHanded=1` under `[VR]` in `SKSE/Plugins/TIC.ini` before
+starting Skyrim. Entry gestures stay the same.
+
+With left-handed tools, use the tongs in your right hand to move the stock
+to the coals on the right and the bath on the left. Select the blade with
+the left trigger and flip the stock with the right. To choose a potion base,
+hold the jug upright and tap the left trigger before pouring. Hold the left
+trigger for one second to take a finished item.
 See the [controls and recipes](development/src/main/README.md).
 
 ## Build and verify
