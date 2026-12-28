@@ -380,7 +380,13 @@ class PlaybackTests(unittest.TestCase):
 
     def test_hammer_clear_of_the_gap_markers(self):
         for left in (True, False):
-            poses = {s['name']:s['args']['frame'] for s in scenarios.finish_weapon(True, gaps=True, left_handed=left)
+            steps = list(scenarios.finish_weapon(True, gaps=True, left_handed=left))
+            names = [s['name'] for s in steps]
+            start = names.index('Inspect gaps')
+            self.assertEqual(names[start:start+5], ['Inspect gaps', 'Observe Inspect gaps', 'Gap advice',
+                                                   'Release Inspect gaps', 'Heat for repair'])
+            self.assertEqual(steps[start+2]['assert'][0]['contains'], 'Strike between blue marks')
+            poses = {s['name']: s['args']['frame'] for s in steps
                      if s['tool'] == 'driver' and s['args']['action'] == 'publish'}
             tool, support = ('left', 'right') if left else ('right', 'left')
             centre = poses['Raise A 0']

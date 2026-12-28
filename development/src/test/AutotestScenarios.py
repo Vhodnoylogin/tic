@@ -248,8 +248,10 @@ def finish_weapon(sword, *, gaps=False, left_handed=False):
     if gaps:
         # Park the raised hammer beside the face while looking at the two
         # guide marks. A centred tool covers one of them in the VR mirror.
-        yield from move('Inspect gaps', 0, 0, 22, 1.6, hammer_x=18)
-        yield hud('Gap advice', 'Strike between blue marks')
+        # Read while raising the tool. By the end of the hold, the blank
+        # may cool below 45% and the HUD must prioritise reheating.
+        yield from move('Inspect gaps', 0, 0, 22, 1.6, hammer_x=18,
+                        before_release=(hud('Gap advice', 'Strike between blue marks'),))
         yield from move('Heat for repair', -46, 0, 22, 2.2)
         for y in (-9, -4, 4, 9):
             for name, height in STROKE:
